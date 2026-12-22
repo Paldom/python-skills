@@ -48,10 +48,21 @@ BLOCKABLE_EVENTS = {
     "TaskCompleted",
     "ConfigChange",
     "WorktreeCreate",
+    "WorktreeRemove",
+    "PreSkillShellCommand",
+    "PostToolBatch",
+    "PreCompact",
+    "PreModelSwitch",
+    "Elicitation",
+    "ElicitationResult",
 }
+# `onFailure: "block"` has no effect on these events (hooks reference, 2026-12).
+NO_FAILURE_BLOCK = {"Stop", "SubagentStop", "TaskCompleted", "TeammateIdle"}
 INTERPRETERS = ("python3", "python", "bash", "sh", "node", "uv")
-KNOWN_EVENTS = {  # https://code.claude.com/docs/en/hooks (2026-09): 33 events
+KNOWN_EVENTS = {  # https://code.claude.com/docs/en/hooks (2026-12): 35 events
     "SessionStart",
+    "PreSkillShellCommand",
+    "Interrupt",
     "Setup",
     "UserPromptSubmit",
     "UserPromptExpansion",
@@ -164,6 +175,26 @@ def check_settings_file(path: Path, root: Path) -> None:
                     continue
                 cmd = h.get("command", "")
                 hwhere = f"{where}.hooks[{hi}]"
+                if h.get("type") == "command" and not (isinstance(cmd, str) and cmd.strip()):
+                    report("ERROR", str(path), f'{hwhere} is type "command" with no command')
+                    continue
+                # Exec form: the script path is in "args", not in the command string.
+                raw_args = h.get("args") or []
+                if not isinstance(raw_args, list) or not all(isinstance(a, str) for a in raw_args):
+                    report("ERROR", str(path), f'{hwhere} "args" must be a list of strings')
+                    continue
+                # Only an interpreter takes a script as argument; other arguments are data.
+                runs_script = str(cmd).strip().strip("\"'").split(" ")[0].rsplit("/", 1)[-1]
+                args = raw_args if runs_script in INTERPRETERS else []
+                # An exec-form argument is one path, spaces included: no shell parsing.
+                exec_rel = next(
+                    (
+                        re.sub(r"^\$\{?CLAUDE_PROJECT_DIR\}?", "", a)
+                        for a in args
+                        if re.match(r"\$\{?CLAUDE_PROJECT_DIR\}?/", a)
+                    ),
+                    None,
+                )
                 if h.get("type") == "command" and cmd:
                     if "$HOME" in cmd:
                         report(
@@ -171,9 +202,10 @@ def check_settings_file(path: Path, root: Path) -> None:
                             str(path),
                             f"{hwhere} uses $HOME — may not expand; use $CLAUDE_PROJECT_DIR for project scripts",
                         )
-                    m = re.search(r"\$CLAUDE_PROJECT_DIR[\"']?(/[^\s\"']+)", cmd)
-                    if m:
-                        script = root / m.group(1).lstrip("/")
+                    m = re.search(r"\$\{?CLAUDE_PROJECT_DIR\}?[\"']?(/[^\s\"']+)", cmd)
+                    rel = exec_rel or (m.group(1) if m else None)
+                    if rel:
+                        script = root / rel.lstrip("/")
                         # `python3 "$CLAUDE_PROJECT_DIR/..."` needs no executable bit; a bare path does.
                         via_interpreter = (
                             cmd.strip().strip("\"'").split()[0].rsplit("/", 1)[-1] in INTERPRETERS
@@ -182,16 +214,21 @@ def check_settings_file(path: Path, root: Path) -> None:
                             report(
                                 "ERROR",
                                 str(path),
-                                f"{hwhere} points at missing script {m.group(1)}",
+                                f"{hwhere} points at missing script {rel}",
                             )
                         elif not via_interpreter and not os.access(script, os.X_OK):
                             report(
                                 "ERROR",
                                 str(path),
-                                f"{hwhere} script {m.group(1)} is not executable (chmod +x) — hook fails silently",
+                                f"{hwhere} script {rel} is not executable (chmod +x) — hook fails silently",
                             )
                         else:
-                            check_hook_script(script, event, root)
+                            fails_closed = (
+                                h.get("onFailure") == "block"
+                                and event not in NO_FAILURE_BLOCK
+                                and not (h.get("async") or h.get("asyncRewake"))
+                            )
+                            check_hook_script(script, event, root, fails_closed)
                     if "timeout" not in h and event == "PostToolUse":
                         report(
                             "WARN",
@@ -200,14 +237,16 @@ def check_settings_file(path: Path, root: Path) -> None:
                         )
 
 
-def check_hook_script(script: Path, event: str, root: Path) -> None:
+def check_hook_script(script: Path, event: str, root: Path, fails_closed: bool) -> None:
     try:
         text = script.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return
-    # exit 1 used where a block was clearly intended
+    # exit 1 used where a block was clearly intended. `onFailure: "block"` makes it one.
     for lineno, line in enumerate(text.splitlines(), 1):
-        if re.search(r"\b(exit 1|return 1|sys\.exit\(1\))\b", line) and re.search(
+        if fails_closed:
+            break
+        if re.search(r"\b(exit 1\b|return 1\b|sys\.exit\(1\))", line) and re.search(
             r"block|deny|fail|refus", text, re.I
         ):
             report(

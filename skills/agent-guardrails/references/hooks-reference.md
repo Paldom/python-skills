@@ -7,21 +7,22 @@ Contents: [Events](#events) · [Exit codes per event](#exit-codes-per-event) ·
 [Coverage gaps](#coverage-gaps) · [Known issues and version drift](#known-issues-and-version-drift) ·
 [Debugging checklist](#debugging-checklist) · [Sources](#sources)
 
-Verified against https://code.claude.com/docs/en/hooks on 2026-09-10. The surface
+Verified against https://code.claude.com/docs/en/hooks on 2026-09-10, `onFailure`,
+events and worktree hooks again on 2026-12-22. The surface
 still moves between releases — when this file and the docs disagree, the docs win.
 
 ## Events
 
-The docs enumerate 33 lifecycle events (as of Claude Code 2.1.26x). The ones this skill builds on:
+The docs enumerate 35 lifecycle events (as of 2026-12; `PreSkillShellCommand` and `Interrupt` are the newest — the hooks reference has the full table). The ones this skill builds on:
 
 | Event | Fires | Use here |
 | --- | --- | --- |
 | `PreToolUse` | before a tool call (matcher = tool name) | deny never-do commands; the only *prevention* point |
 | `PostToolUse` | after a tool call **succeeds** | single-file feedback on the edit that just landed |
 | `PostToolUseFailure` | after a tool call fails | stderr shown in the transcript; not needed for the gates here |
-| `Stop` / `SubagentStop` | the agent wants to end its turn | run the commit gate; refuse while red |
+| `Stop` / `SubagentStop` | the agent wants to end its turn | run the commit gate; block once while red, re-check after one fix round, then release with a visible NOT-verified warning |
 | `ConfigChange` | a settings file changes mid-session (matchers `user_settings`, `project_settings`, `local_settings`, `policy_settings`, `skills`) | block an agent editing its own guardrails (`project_settings`); `policy_settings` cannot be blocked |
-| `FileChanged` | a watched path changes on disk | catch `sed -i`/heredoc writes that never pass through `Edit` |
+| `FileChanged` | a watched path changes on disk | catch `sed -i`/heredoc writes that never pass through `Edit`; its matcher is a `\|`-separated list of literal file names, never a regex |
 | `UserPromptSubmit` | before a prompt is processed | context injection or prompt blocking (rarely needed for repo gates) |
 | `SessionStart` (`startup`/`resume`/`clear`/`compact`/`fork`) / `SessionEnd` | session lifecycle | context injection / cleanup; not blockable |
 
@@ -36,28 +37,34 @@ docs' per-event table is the source of truth for what each can block.
 
 The contract: `exit 0` proceed · `exit 2` block (on blockable events) · **any other
 code with plain-text output = non-blocking, logged, action proceeds** (the exit-1
-footgun). Two facts everyone gets wrong:
+footgun) — unless the handler sets `onFailure: "block"` (2.1.295+, on `command`, `http` and `mcp_tool` handlers; no effect on `Stop`,
+`SubagentStop`, `TaskCompleted`, `TeammateIdle` and `async` hooks), which turns a crash, a missing interpreter or a timeout into a block. Two facts everyone gets wrong:
 
 - **Stdout JSON is read on every exit code**, not only on 0. Valid decision JSON on
   exit 1 is honored; on exit 2 the block cannot be overridden (a `permissionDecision:
   "allow"` is ignored) but the JSON's `reason` becomes the message shown.
 - **The block reason on exit 2 is the JSON decision's reason if present, otherwise
-  stderr.** Plain text on stdout is neither — it is dropped.
+  stderr.** Plain text on stdout is neither. On exit 0 it becomes context on
+  `SessionStart`, `UserPromptSubmit`, `UserPromptExpansion` and `PostModelSwitch`, and is
+  dropped everywhere else.
 
 | Event | What exit 2 does | Notes |
 | --- | --- | --- |
 | `PreToolUse` | prevents the tool call | fires even under skip-permissions modes — hooks tighten, never loosen |
 | `PostToolUse` / `PostToolUseFailure` | nothing to prevent — the tool already ran | stderr becomes corrective feedback to the agent; reaction, never prevention |
-| `Stop` / `SubagentStop` / `TeammateIdle` | prevents *stopping* — forces continued work | MUST guard on `stop_hook_active` in the stdin JSON; the harness overrides after 8 consecutive blocks without progress (`CLAUDE_CODE_STOP_HOOK_BLOCK_CAP`) |
+| `Stop` / `SubagentStop` / `TeammateIdle` | prevents *stopping* — forces continued work | MUST guard on `stop_hook_active` in the stdin JSON; the harness overrides after 8 consecutive blocks (`CLAUDE_CODE_STOP_HOOK_BLOCK_CAP`), a count that resets whenever the agent calls a tool — the script must bound itself |
 | `UserPromptSubmit` / `UserPromptExpansion` | blocks the prompt (and erases it) | stdout on exit 0 is injected into context |
-| `ConfigChange` / `WorktreeCreate` / `TaskCreated` / `TaskCompleted` | blocks the change | `policy_settings` changes cannot be blocked |
+| `ConfigChange` / `TaskCreated` / `TaskCompleted` | blocks the change | `policy_settings` changes cannot be blocked |
+| `WorktreeCreate` / `WorktreeRemove` | fails the operation — as does **any** non-zero exit | a `WorktreeCreate` command must print the worktree's path on stdout |
 | `PostToolBatch` | halts the agent loop before the next model request | |
 | `PermissionRequest` | **not honored** — decide through the JSON `decision` object | |
 | `SessionStart` / `SessionEnd` / `Notification` | not blockable | context injection / cleanup only |
 
 Blockable events, per the docs: `PreToolUse`, `UserPromptSubmit`, `UserPromptExpansion`,
-`Stop`, `SubagentStop`, `TeammateIdle`, `TaskCreated`, `TaskCompleted`, `ConfigChange`,
-`WorktreeCreate`. `PostToolUse` is **not** one of them.
+`PreSkillShellCommand`, `Stop`, `SubagentStop`, `TeammateIdle`, `TaskCreated`,
+`TaskCompleted`, `ConfigChange`, `PostToolBatch`, `PreCompact`, `PreModelSwitch`,
+`Elicitation`, `ElicitationResult`, `WorktreeCreate`, `WorktreeRemove`. `PostToolUse`
+is **not** one of them.
 
 ## settings.json shape
 
@@ -85,12 +92,14 @@ Three levels of nesting; getting this wrong fails silently:
 - `$CLAUDE_PROJECT_DIR` is the project root where the session started — it stays
   put across `cd` and worktrees, which is why every script path uses it. Handlers
   themselves run in the *current* directory, so a script that needs the repo
-  must `cd` to `$CLAUDE_PROJECT_DIR` (the shipped `stop_verify.py` does).
+  must pick its root itself. The shipped `stop_verify.py` verifies the git worktree
+  of the event's `cwd` when it belongs to the same repository (same subdirectory),
+  and `$CLAUDE_PROJECT_DIR` otherwise.
   Literal `$HOME` in the command string may not expand — another silent failure.
 - Handler types beyond `command`: `http` (blocks only via a 2xx response carrying
-  `decision:"block"` — 4xx/5xx/timeouts degrade to non-blocking), `prompt` and
-  `agent` (model-judgment handlers), `mcp_tool`. For hard policy use `command`
-  hooks only: anything that can time out or disconnect fails open.
+  `decision:"block"`), `prompt` and `agent` (model-judgment handlers), `mcp_tool`. A
+  4xx/5xx, a lost connection or a timeout lets the action through unless the handler
+  sets `onFailure: "block"`. For hard policy prefer a local `command` hook with it.
 - Hook input arrives as JSON on stdin (`tool_input.file_path` for file events,
   `tool_input.command` for Bash, `stop_hook_active` on Stop, `agent_id`/`agent_type`
   inside subagents). Read it with `json.load(sys.stdin)` — the shipped hooks are
@@ -130,7 +139,8 @@ The fine-grained alternative to exit codes, read on every exit code:
   `systemMessage` (a warning shown to the user — the only way an exit-0 hook's
   message reaches the transcript), `suppressOutput` (no effect on transcripts).
 - `PreToolUse`: `hookSpecificOutput.permissionDecision` of `allow`/`deny`/`ask`/
-  `defer` (plus input-rewriting via `updatedInput`, `updatedPermissions`). Note
+  `defer` (plus input-rewriting via `updatedInput`; `updatedPermissions` belongs to
+  `PermissionRequest`'s allow decision, not to `PreToolUse`). Note
   `ask` is the middle ground exit codes cannot express — human sign-off.
 - Other blockable events: top-level `{"decision": "block", "reason": "..."}`.
 - `Stop`/`SubagentStop` can return `hookSpecificOutput.additionalContext` for
@@ -143,7 +153,7 @@ The fine-grained alternative to exit codes, read on every exit code:
 Per-hook `"timeout"` is in seconds. Defaults: **600** for `command`/`http`/`mcp_tool`
 (30 on `UserPromptSubmit` and model-switch events, 10 on `MessageDisplay`), 30 for
 `prompt`, 60 for `agent`. A hook that hits its timeout is **non-blocking** — a
-silent pass — so set an explicit value with headroom above the script's own inner
+silent pass — unless `onFailure: "block"` applies, so set an explicit value with headroom above the script's own inner
 timeouts, keep PostToolUse work sub-second, and pre-build slow environments
 (`pre-commit install --install-hooks`) at setup.
 
@@ -195,6 +205,12 @@ keeping it configured.
   parse error, not silently plain text. 2.1.251 (Aug): `PreModelSwitch` /
   `PostModelSwitch`. 2.1.257 (Sep): a project or local `permissions.defaultMode:
   bypassPermissions` is ignored — a repo can no longer grant itself bypass.
+- 2.1.295: `onFailure: "block"` on a command hook makes a crash, a missing
+  interpreter or a timeout block the action instead of letting it through — the
+  template sets it on the guard. Later releases added
+  `PreSkillShellCommand` (shell commands injected while a skill loads; the template
+  wires the same guard there) and the exec form (`"command"` + `"args"`, no shell).
+  On an older Claude Code, drop those two additions from the template.
 - Plain-text stdout becomes context only on `SessionStart`, `UserPromptSubmit`,
   `UserPromptExpansion` and `PostModelSwitch`; on every other event use JSON.
 

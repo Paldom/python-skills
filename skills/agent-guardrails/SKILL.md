@@ -107,8 +107,10 @@ and `python3.12 -m pip` are caught, and `git commit -uno` is not.
 
 **The parity rule.** The Stop gate never re-implements checks: when the repo
 has `.pre-commit-config.yaml`, `stop_verify.py` runs **pre-commit itself**
-over the changed + untracked files — the identical gate `git commit` will run
-(`pre-commit run --files` checks the worktree as-is; no stashing). Auto-fixing
+over the changed + untracked files — the same configured checks `git commit`
+will run. (`pre-commit run --files` checks the worktree as-is; commit time checks
+*staged* content, so partially staged files can get a different verdict — keep
+the commit hook and CI.) Auto-fixing
 hooks (prettier, ruff `--fix`, whitespace fixers) exit non-zero *after*
 repairing the tree, so the gate runs twice and a clean second run passes. A
 hand-rolled subset (`ruff check .` alone) drifts from the config and produces
@@ -129,9 +131,10 @@ https://code.claude.com/docs/en/hooks, 2026-09-10):
   only (and it fires only on success; failed calls go to `PostToolUseFailure`);
   Stop *prevents stopping* and forces the agent to keep working.
 - **`exit 1` (or any other code)** — non-blocking *unless* stdout holds valid
-  decision JSON, which is honored on every exit code. A bare `exit 1` with a
-  message is logged and ignored; this single fact breaks a large share of hook
-  setups.
+  decision JSON, which is honored on every exit code, or the handler sets
+  `"onFailure": "block"` (2.1.295+; the template does on the guard, and it has no
+  effect on Stop, SubagentStop, TaskCompleted, TeammateIdle or `async` hooks). Otherwise a bare `exit 1` with a message is logged and ignored;
+  this single fact breaks a large share of hook setups.
 
 Rules for hooks that survive contact with a team:
 
@@ -140,7 +143,8 @@ Rules for hooks that survive contact with a team:
   belongs in the Stop hook, pre-commit, or CI.
 - Stop hooks MUST honor `stop_hook_active` in the stdin JSON — the template
   re-verifies once, then releases (exit 0) instead of blocking again — or they
-  loop; the harness force-overrides after 8 consecutive blocks.
+  loop; the harness force-overrides after 8 consecutive blocks, but that count
+  resets whenever the agent calls a tool, so it is not a substitute.
 - Give the Stop gate a generous explicit timeout (the template wires 300 s)
   and pre-build hook environments at setup (`uv run pre-commit install
   --install-hooks`): a hook that hits its timeout is **non-blocking**, so a
@@ -232,12 +236,13 @@ Done means:
 
 | Symptom | Cause / fix |
 | --- | --- |
-| Hook "blocks" but the action proceeds | `exit 1` — only exit 2 blocks; everything else is logged and ignored |
+| Hook "blocks" but the action proceeds | `exit 1` without `onFailure: "block"` — by default only exit 2 blocks; everything else is logged and ignored |
 | Block reason never shown to the agent | reason printed as plain text on stdout — on exit 2 the reason is the JSON `reason` field if any, else stderr; plain stdout text is neither |
 | Warning from an exit-0 hook never appears | stderr on exit 0 goes to the debug log only — print `{"systemMessage": "..."}` on stdout |
 | Hook never fires | case-sensitive matcher (`bash`≠`Bash`), wrong settings nesting, unexpanded `$HOME`, or a `python3` that is not on PATH — all fail silently |
 | Stop hook loops forever | missing `stop_hook_active` guard; harness caps at 8 blocks but fix the guard |
-| Agent "done" but the owner's `git commit` fails (prettier reformats, whitespace fixers fire) | Stop gate re-implements a subset instead of running the repo's pre-commit — wire stop-verify.sh's parity path (`pre-commit run --files` over the change set) |
+| Agent "done" but the owner's `git commit` fails (prettier reformats, whitespace fixers fire) | Stop gate re-implements a subset instead of running the repo's pre-commit — wire `stop_verify.py`'s parity path (`pre-commit run --files` over the change set) |
+| Stop gate green, the bug still there | the agent cleared the finding, not the defect: a swallowed exception, a cast, a loosened assertion. In a [2026 study](https://arxiv.org/abs/2612.02421) plain CI accepted 85.8% of such repairs. Put a test that takes the failing path into the gate, and read `except`, `# noqa` and `# type: ignore` lines in the diff |
 | First Stop in a fresh clone hangs or times out | cold hook-env build; pre-build at setup (`pre-commit install --install-hooks`) and keep the generous timeout — a timed-out hook is non-blocking, i.e. a silent pass |
 | Agent edits files but the format hook is silent | edit made via Bash (`sed -i`, `cat >`) — `Edit\|Write` never fires; rely on the Stop-hook worktree pass |
 | Formatter hook fights the agent | an auto-fixing PostToolUse hook rewrites the file under the agent and its next edit fails the stale-file check — the shipped hook only reports; auto-fix belongs to pre-commit and the Stop gate's second pass |
@@ -259,7 +264,7 @@ Done means:
 - `assets/hooks/lint_edited_file.py` — PostToolUse single-file `ruff check` +
   `format --check` via the project's own ruff (`uv run`); reports, never rewrites.
 - `assets/hooks/stop_verify.py` — Stop gate with the `stop_hook_active` guard,
-  runs in `$CLAUDE_PROJECT_DIR`: the repo's pre-commit over changed + untracked
+  runs in the session's worktree (else `$CLAUDE_PROJECT_DIR`): the repo's pre-commit over changed + untracked
   files (twice, so auto-fix hooks converge; `uv run` fallback), or one
   `VERIFY_CMD` list in repos without pre-commit; releases via `systemMessage`.
 - `assets/AGENTS.md.template` — starting rules file.

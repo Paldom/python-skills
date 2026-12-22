@@ -21,8 +21,8 @@ The same tool is typically versioned in **two or three places**:
 
 | Place | Example |
 | --- | --- |
-| Hook rev | `astral-sh/ruff-pre-commit` `rev: v0.15.10` |
-| Dev dependency | `ruff>=0.15.10` in `[dependency-groups] dev` / `uv.lock` |
+| Hook rev | `astral-sh/ruff-pre-commit` `rev: v0.17.8` |
+| Dev dependency | `ruff==0.17.8` in `[dependency-groups] dev` / `uv.lock` |
 | CI | whatever a `pip install ruff` / action installs |
 
 When these drift, commits pass locally and fail in CI (or vice versa) — the
@@ -51,16 +51,18 @@ name: pre-commit
 on:
   pull_request:
   push: { branches: [main] }
+permissions:
+  contents: read
 jobs:
   pre-commit:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7       # pin to full commit SHAs in production
-      - uses: actions/setup-python@v7   # (tags can be re-pointed; see section 5)
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with: { python-version: "3.12" }
-      - run: python -m pip install pre-commit==4.6.2   # match the version in uv.lock
+      - run: python -m pip install pre-commit==4.7.0   # match the version in uv.lock
       - name: cache pre-commit environments
-        uses: actions/cache@v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/pre-commit
           key: pre-commit-${{ hashFiles('.pre-commit-config.yaml') }}

@@ -147,11 +147,11 @@ Notes:
 
 ```bash
 # List tag refs; for annotated tags the '^{}' line is the actual commit — pin that.
-git ls-remote https://github.com/actions/checkout 'refs/tags/v4*'
-git ls-remote https://github.com/astral-sh/setup-uv 'refs/tags/v5*'
+git ls-remote https://github.com/actions/checkout 'refs/tags/v7*'
+git ls-remote https://github.com/astral-sh/setup-uv 'refs/tags/v10*'
 
 # Or via the API (dereference annotated tags if object.type == "tag"):
-gh api repos/actions/checkout/git/ref/tags/v4.2.2 --jq '.object | .type + " " + .sha'
+gh api repos/actions/checkout/git/ref/tags/v7.0.1 --jq '.object | .type + " " + .sha'
 ```
 
 Keep the human-readable version as a trailing comment (`# v4.2.2`): update

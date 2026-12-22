@@ -15,6 +15,8 @@ Checks
   E002  unquoted python-version ending in 0 (YAML parses 3.10 as the float 3.1)
   E003  aggregator-style job (all-checks-passed/…) without `if: always()` —
         it gets skipped when a dependency fails, and skipped counts as success
+  E004  that job stays green although a job it needs failed, was cancelled or was
+        skipped (printing the result, or testing only for 'failure', is no guard)
   W001  file sets no `permissions:` at workflow or job level (inherits repo default)
   W002  `pull_request_target` trigger present (secrets + untrusted fork input)
   W003  no `merge_group` trigger (only with --require-merge-group)
@@ -38,7 +40,6 @@ AGGREGATOR_NAME_RE = re.compile(
     r"(all[-_]?checks|checks[-_]?passed|all[-_]?green|aggregate|ci[-_]?gate|status[-_]?check)",
     re.IGNORECASE,
 )
-ALWAYS_RE = re.compile(r"^\s*if:\s*.*always\(\)")
 PV_INLINE_RE = re.compile(r"^\s*(?:-\s+)?python-version:\s*(\S.*?)\s*(?:#.*)?$")
 BARE_VERSION_RE = re.compile(r"^\d+\.\d+$")
 LIST_ITEM_RE = re.compile(r"^(\s*)-\s*(.+?)\s*(?:#.*)?$")
@@ -178,6 +179,133 @@ def job_blocks(lines: list[str]) -> list[tuple[str, int, list[str]]]:
     return blocks
 
 
+def props_with_values(body: list[str]) -> list[str]:
+    """The job's own keys, each followed by its deeper lines, without `steps:`."""
+    own = min((len(ln) - len(ln.lstrip()) for ln in body), default=0)
+    out, keep = [], False
+    for ln in body:
+        if len(ln) - len(ln.lstrip()) == own and not ln.lstrip().startswith("- "):
+            keep = not re.match(r"\s*steps\s*:", ln)
+        if keep:
+            out.append(ln)
+    return out
+
+
+FOLDED_RE = re.compile(r"\s*(?:-\s*)?(needs|if)\s*:\s*(.*)$")
+
+
+def fold(body: list[str]) -> list[str]:
+    """`needs:` and `if:` values that span lines, joined onto the key's line.
+
+    Covers a block list, a flow list over several lines and `if: >-`. Nothing else is
+    touched: a `run: |` script keeps its lines.
+    """
+    out: list[str] = []
+    i = 0
+    while i < len(body):
+        ln = body[i]
+        i += 1
+        m = FOLDED_RE.match(ln)
+        if m:
+            ln = re.sub(r"\s#.*$", "", ln)
+            value = re.sub(r"(^|\s)#.*$", "", m.group(2)).strip()
+            opened = value.startswith("[") and "]" not in value
+            if value in ("", ">", ">-", ">+", "|", "|-", "|+") or opened:
+                depth = len(ln) - len(ln.lstrip())
+                while i < len(body):
+                    item = body[i]
+                    own = len(item) - len(item.lstrip())
+                    # A block list may sit at the key's own indent.
+                    if own < depth or (own == depth and not re.match(r"\s*(-\s|\])", item)):
+                        break
+                    if own == depth and m.group(1) == "if":
+                        break
+                    ln += " " + re.sub(r"\s#.*$", "", item).strip()
+                    i += 1
+        out.append(ln)
+    return out
+
+
+def needed_jobs(body: list[str]) -> list[str]:
+    """The job names in this (folded) job's `needs:`."""
+    for ln in body:
+        m = re.match(r"\s*needs\s*:\s*([^#]*)", ln)
+        if m:
+            return re.findall(r"[A-Za-z_][\w-]*", m.group(1))
+    return []
+
+
+def steps_of(body: list[str]) -> list[list[str]]:
+    """The job's steps, each as its own lines."""
+    start = next((i for i, ln in enumerate(body) if re.match(r"\s*steps\s*:", ln)), len(body))
+    steps: list[list[str]] = []
+    dash = None
+    for ln in body[start + 1 :]:
+        depth = len(ln) - len(ln.lstrip())
+        if ln.lstrip().startswith("- ") and (dash is None or depth <= dash):
+            dash = depth
+            steps.append([])
+        if steps:
+            steps[-1].append(ln)
+    return steps
+
+
+def unguarded(body: list[str]) -> list[str]:
+    """Needed jobs that can end other than `success` with this aggregator still green.
+
+    Understood, one step at a time: `needs.x.result != 'success'` (or one test each for
+    failure, cancelled and skipped) in the `if:` of a step that fails, and
+    `test "$X" = success` in a script, also through an `env:` copy. `needs.*` stands for
+    every job. A result that is only printed is no test, nor is a condition joined with
+    `&&` or a step with `continue-on-error`. ponytail: text patterns, not an expression
+    evaluator - an aggregator written some other way is reported and a person reads it.
+    """
+    copies = {}
+    for ln in body:
+        m = re.match(r"""\s*(\w+)\s*:\s*["']?\$\{\{\s*(needs[^}]*result)\s*\}\}""", ln)
+        if m:
+            copies[m.group(1)] = m.group(2)
+    scripts, conditions = "", ""
+    for step in steps_of(body):
+        if any(re.search(r"continue-on-error:\s*true", ln) for ln in step):
+            continue
+        text = ""
+        for ln in step:
+            for name, expr in copies.items():
+                ln = re.sub(rf"\$\{{?{name}\b\}}?|\benv\.{name}\b", expr, ln)
+            text += re.sub(r"\b(echo|printf)\b[^;&|]*", "", ln) + "\n"
+        scripts += text
+        fails = re.search(r"\bexit\s+[1-9]|\bfalse\s*$|setFailed\(", text, re.M)
+        when = " ".join(ln for ln in text.splitlines() if re.match(r"\s*(?:-\s*)?if\s*:", ln))
+        if fails and "&&" not in when:
+            # In a script, a line that joins two tests with `&&` needs both to go wrong.
+            conditions += when or "\n".join(ln for ln in text.splitlines() if "&&" not in ln)
+            conditions += "\n"
+
+    def guarded(job: str) -> bool:
+        names = [
+            rf"needs\.{re.escape(job)}",
+            rf"""needs\[["']{re.escape(job)}["']\]""",
+            r"needs\.\*",
+        ]
+        ref = rf"(?:{'|'.join(names)})\.result"
+        if re.search(rf"""(?:\btest|\[)\s[^|&;\n]*{ref}[^|&;\n]*\s==?\s*["']?success""", scripts):
+            return True  # the command itself exits non-zero on anything but success
+        if re.search(rf"""{ref}[\s}})"']*!=\s*["']?success""", conditions):
+            return True
+        seen = re.findall(rf"""{ref}\s*(?:==|,)\s*["'](\w+)["']""", conditions)
+        return {"failure", "cancelled", "skipped"} <= set(seen)
+
+    needed = needed_jobs(body)
+    return [job for job in needed if not guarded(job)] if needed else ["(needs: not readable)"]
+
+
+def delegates(body: list[str]) -> bool:
+    """The job hands every result to re-actors/alls-green, which fails closed itself."""
+    uses = any(re.match(r"\s*-?\s*uses:\s*re-actors/alls-green@", ln) for ln in body)
+    return uses and any(re.search(r"jobs:.*toJSON\(needs\)", ln) for ln in body)
+
+
 def check_file(path: Path, require_merge_group: bool) -> None:
     try:
         text = path.read_text(encoding="utf-8")
@@ -225,8 +353,19 @@ def check_file(path: Path, require_merge_group: bool) -> None:
 
     for name, lineno, block in job_blocks(lines):
         if AGGREGATOR_NAME_RE.search(name):
-            has_needs = any(re.match(r"^\s*needs\s*:", ln) for ln in block)
-            has_always = any(ALWAYS_RE.match(ln) for ln in block)
+            # Job-level keys only: a step's `if: always()` does not keep the job from
+            # being skipped, and a step's text is not the job's `needs:`.
+            body = [ln for ln in block if ln.strip() and not ln.lstrip().startswith("#")]
+            props, body = fold(props_with_values(body)), fold(body)
+            has_needs = any(re.match(r"^\s*needs\s*:", ln) for ln in props)
+            has_always = any(re.match(r"\s*if\s*:.*always\(\)", ln) for ln in props)
+            when = " ".join(ln for ln in props if re.match(r"\s*if\s*:", ln))
+            alert = "cancelled()" in when and all(
+                re.search(rf"needs\.\*\.result,\s*'{end}'", when)
+                for end in ("failure", "cancelled")
+            )
+            if alert and any(re.search(r"\bexit\s+[1-9]", ln) for ln in body):
+                continue  # runs only when something went wrong, then fails
             if has_needs and not has_always:
                 add(
                     "ERROR",
@@ -236,6 +375,19 @@ def check_file(path: Path, require_merge_group: bool) -> None:
                     f"aggregator job {name!r} has needs: but no `if: always()` — "
                     "it will be SKIPPED when a dependency fails, and a skipped "
                     "required check counts as success",
+                )
+            if not (has_needs and has_always) or delegates(body):
+                continue
+            missed = unguarded(body)
+            if missed:
+                add(
+                    "ERROR",
+                    path,
+                    lineno,
+                    "E004",
+                    f"aggregator job {name!r} stays green when {', '.join(missed)} did not succeed — "
+                    "fail the job on needs.<job>.result != 'success' for every job it needs "
+                    "(covers failure, cancelled and skipped)",
                 )
 
 

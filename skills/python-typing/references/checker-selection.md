@@ -19,9 +19,10 @@ at each project milestone rather than hard-coding a choice into team dogma.
 
 - **mypy** ([github.com/python/mypy](https://github.com/python/mypy)) — the
   reference implementation, written in Python (mypyc-compiled). Slowest of the
-  field but the only one with a **plugin system**: Django (`django-stubs`),
-  SQLAlchemy, and Pydantic (`pydantic.mypy`) ship plugins that understand
-  metaprogramming no stub-driven checker can. Defining quirk: it skips
+  field but the only one with a **plugin system**: Django (`django-stubs`) and
+  Pydantic (`pydantic.mypy`) ship plugins that understand metaprogramming no
+  stub-driven checker can. SQLAlchemy's plugin is deprecated and stops at mypy 1.10;
+  SQLAlchemy 2.x models are typed natively and need none. Defining quirk: it skips
   unannotated function bodies unless `check_untyped_defs`/`strict` is set.
 - **pyright** ([github.com/microsoft/pyright](https://github.com/microsoft/pyright))
   — Microsoft, written in TypeScript, the engine behind VS Code's Pylance.
@@ -36,7 +37,7 @@ at each project milestone rather than hard-coding a choice into team dogma.
   than either mypy or pyright), and friendlier CLI output. Configured via
   `[tool.basedpyright]`.
 - **ty** ([github.com/astral-sh/ty](https://github.com/astral-sh/ty)) — from
-  Astral (Ruff, uv), Rust, formerly Red Knot, in beta. Built around a formal
+  Astral (Ruff, uv), Rust, formerly Red Knot, 1.x (1.5.0 as of 2026-12). Built around a formal
   "gradual guarantee": loosening or removing annotations in working code is designed never to
   introduce new errors elsewhere — a structural answer to the cascading-error
   pain ratchet strategies exist to manage. No plugin system. Config in
@@ -58,21 +59,21 @@ at each project milestone rather than hard-coding a choice into team dogma.
 
 | Checker | Maintainer | Maturity | Plugins | Default posture | Config |
 | --- | --- | --- | --- | --- | --- |
-| mypy | Python community | Reference impl., most mature (2.x since 2026-05; 2.0 flipped `local-partial-types`/`strict-bytes` on) | Django, SQLAlchemy, Pydantic | Permissive — skips unannotated defs | `[tool.mypy]` / `mypy.ini` |
+| mypy | Python community | Reference impl., most mature (2.x since 2026-05; 2.0 flipped `local-partial-types`/`strict-bytes` on) | Django, Pydantic | Permissive — skips unannotated defs | `[tool.mypy]` / `mypy.ini` |
 | pyright | Microsoft | Mature, editor-dominant | None | Checks everything, strong inference | `[tool.pyright]` / `pyrightconfig.json` |
-| basedpyright | Community fork | Actively maintained | None | Stricter than pyright | `[tool.basedpyright]` |
-| ty | Astral | Beta (0.0.x releases, pre-1.0 as of 2026-09) | None | Gradual guarantee, lenient on untyped | `[tool.ty]` / `ty.toml` |
-| Pyrefly | Meta | Stable 1.x (1.2.0, 2026-08) | None | Aggressive inference + bulk suppress | `[tool.pyrefly]` / `pyrefly.toml` |
+| basedpyright | Community fork | Maintenance mode since 2026-11 | None | Stricter than pyright | `[tool.basedpyright]` |
+| ty | Astral | Stable 1.x (1.5.0, 2026-12), young | None | Gradual guarantee, lenient on untyped | `[tool.ty]` / `ty.toml` |
+| Pyrefly | Meta | Stable 1.x (1.5.3, 2026-12) | None | Aggressive inference + bulk suppress | `[tool.pyrefly]` / `pyrefly.toml` |
 | zuban | Solo maintainer | Young | None (reads mypy config) | mypy-compatible mode | mypy config files |
 
 ## Decision guide
 
 | Situation | Recommendation |
 | --- | --- |
-| Django / SQLAlchemy / Pydantic-heavy codebase | mypy as the CI gate — the plugins are load-bearing; add pyright/Pylance in-editor |
+| Django- or Pydantic-heavy codebase | mypy as the CI gate — the plugins are load-bearing; add pyright/Pylance in-editor |
 | New library, VS Code team | pyright `standard`, ratchet to `strict`; ship `py.typed` from day one |
-| Neovim / Helix / Emacs / Cursor editors | basedpyright |
-| Already on uv + Ruff, tolerant of beta churn | pilot ty for local/editor speed; keep mypy or pyright as the CI gate until it matures |
+| Neovim / Helix / Emacs / Cursor editors | ty or Pyrefly; keep basedpyright where it already runs ([maintenance mode](https://github.com/DetachHead/basedpyright/issues/1916) since 2026-11) |
+| Already on uv + Ruff, no plugin-dependent stack | ty as the gate, pinned exactly; expect diagnostics to shift between minors |
 | Multi-million-LOC monorepo | evaluate Pyrefly |
 | Existing mypy config, curious about speed | zuban's mypy mode as a low-cost experiment |
 | Publishing a library for external consumers | whatever you gate on, smoke-test the public API with both mypy **and** pyright — downstream users run both |

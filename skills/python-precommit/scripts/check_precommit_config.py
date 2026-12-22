@@ -58,7 +58,7 @@ def clean(value: str) -> str:
 
 def parse_list(inline: str, block_items: list[str]) -> list[str]:
     """Parse a flow list ('[a, b]') or collected block items into strings."""
-    inline = inline.strip()
+    inline = re.sub(r"\]\s*#.*$", "]", inline.strip())
     if inline.startswith("[") and inline.endswith("]"):
         inner = inline[1:-1]
         return [clean(part) for part in inner.split(",") if clean(part)]
@@ -128,7 +128,7 @@ def parse_config(lines: list[str]) -> tuple[list[Repo], list[str] | None]:
 
         m = re.match(r"^-\s+repo:\s*(.+)$", text)
         if m:
-            repo = Repo(url=clean(m.group(1)).rstrip("/"), line=n)
+            repo = Repo(url=clean(m.group(1)).rstrip("/").removesuffix(".git"), line=n)
             repos.append(repo)
             hook = None
             pending_key = None
@@ -274,6 +274,7 @@ def main() -> int:
                 if (
                     stage
                     in (
+                        "pre-commit",  # missing when default_install_hook_types omits it
                         "commit-msg",
                         "pre-push",
                         "pre-merge-commit",

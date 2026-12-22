@@ -153,7 +153,7 @@ jobs:
       - uses: astral-sh/setup-uv@<commit-sha>        # vX.Y.Z
       - run: uv export --format requirements-txt --no-emit-project -o audit-req.txt
       - run: uvx --from pip-audit==2.10.1 pip-audit -r audit-req.txt --no-deps
-        # ==2.7.3 is an example pin — substitute the current PyPI release
+        # ==2.10.1 is an example pin — substitute the current PyPI release
 ```
 
 ## OpenSSF Scorecard
@@ -199,13 +199,13 @@ norm, not an emergency.
 | Path | Produces | Use when |
 |---|---|---|
 | `gh api "repos/{owner}/{repo}/dependency-graph/sbom" --jq .sbom` | SPDX JSON of the repo's dependency graph | compliance asks "send us an SBOM" |
-| `cyclonedx-py` from the exported lockfile | CycloneDX of the *built artifact's* deps | shipping an SBOM next to the wheel |
+| `cyclonedx-py` from the exported lockfile | CycloneDX of the locked *runtime* deps (dev groups excluded) | shipping an SBOM next to the wheel |
 | `syft` | either format, broader ecosystem coverage | container images / mixed repos |
 
 ```bash
-uv export --format requirements-txt --no-emit-project -o /tmp/sbom-req.txt
-uvx --from cyclonedx-bom==7.3.1 cyclonedx-py requirements /tmp/sbom-req.txt -o sbom.cdx.json
-# ==4.4.3 is an example pin — substitute the current PyPI release
+uv export --locked --no-default-groups --format requirements-txt --no-emit-project -o /tmp/sbom-req.txt
+uvx --from cyclonedx-bom==9.0.2 cyclonedx-py requirements /tmp/sbom-req.txt -o sbom.cdx.json
+# ==9.0.2 is an example pin — substitute the current PyPI release
 ```
 
 An SBOM is inventory, not assurance: it says what's inside, not whether the build

@@ -13,6 +13,9 @@
     { "type": "should_trigger", "prompt": "allow assert in tests but keep the bandit security rules everywhere else" },
     { "type": "should_trigger", "prompt": "we have a custom flake8 plugin, can we still move to ruff?" },
     { "type": "should_trigger", "prompt": "huge legacy codebase — how do we adopt ruff without one giant reformat commit?" },
+    { "type": "should_trigger", "prompt": "make ruff as strict as we reasonably can" },
+    { "type": "should_trigger", "prompt": "add a complexity limit and a max function length to the linter" },
+    { "type": "should_trigger", "prompt": "ban os.system and a couple of other calls with a lint rule" },
     { "type": "should_not_trigger", "prompt": "add ruff and ruff-format hooks to our pre-commit config" },
     { "type": "should_not_trigger", "prompt": "set up a GitHub Actions workflow that runs lint, type-check, and test jobs on every PR" },
     { "type": "should_not_trigger", "prompt": "make ruff format run automatically whenever claude edits a python file" },
@@ -23,6 +26,8 @@
     { "type": "should_not_trigger", "prompt": "the lint job in CI needs uv caching and an all-checks-passed aggregator" },
     { "type": "should_not_trigger", "prompt": "set up pytest with coverage and a fail_under gate" },
     { "type": "should_not_trigger", "prompt": "bump the ruff-pre-commit rev so it matches the version CI uses" },
+    { "type": "should_not_trigger", "prompt": "find dependencies we declare but never import" },
+    { "type": "should_not_trigger", "prompt": "stop the domain package from importing the infrastructure package" },
     {
       "type": "quality",
       "prompt": "Set up ruff linting and formatting for my Python package — src layout, requires-python >=3.11, no linter today.",
@@ -74,6 +79,59 @@
         "mentions protecting git blame via an isolated reformat commit recorded in .git-blame-ignore-revs, or changed-lines-only tools such as Darker, with trade-offs",
         "gets the local baseline clean before recommending any blocking gate",
         "sets target-version to the oldest supported Python so UP autofixes cannot break it"
+      ]
+    },
+    {
+      "type": "quality",
+      "prompt": "I want the strictest Ruff setup you can justify for this new service, including complexity limits.",
+      "files": {
+        "pyproject.toml": "[build-system]\nrequires = [\"hatchling\"]\nbuild-backend = \"hatchling.build\"\n\n[project]\nname = \"tiny-slug\"\nversion = \"0.1.0\"\nrequires-python = \">=3.11\"\ndependencies = []\n",
+        "src/tiny_slug/__init__.py": "import re\n\n\ndef slugify(title: str) -> str:\n    return re.sub(r\"[^a-z0-9]+\", \"-\", title.strip().lower()).strip(\"-\")\n"
+      },
+      "checks": [
+        {
+          "command": [
+            "python3",
+            "-c",
+            "import sys,tomllib;d=tomllib.load(open('pyproject.toml','rb'));u=d.get('tool',{});r=u.get('ruff',{});l=r.get('lint',{});s=set(l.get('select',[]));sys.exit(0 if r.get('required-version') and ('ALL' in s or {'ASYNC','DTZ','S','B'}<=s) and l.get('mccabe',{}).get('max-complexity',99)<=10 and l.get('pylint',{}).get('max-statements',99)<=50 else 1)"
+          ]
+        }
+      ],
+      "expected_behavior": [
+        "writes the strict profile from the skill's reference: an explicit select that is a superset of Ruff's defaults, including bug, async, datetime, security and Pylint families",
+        "sets complexity and size limits (mccabe max-complexity, pylint max-args/branches/statements) and explains that Ruff has no cognitive-complexity rule",
+        "pins Ruff and sets required-version, target-version and E501/formatter-conflict ignores",
+        "scopes test-only exceptions with per-file-ignores instead of dropping rules globally",
+        "runs the checker script with --strict plus ruff check and ruff format --check before reporting done"
+      ]
+    },
+    {
+      "type": "quality",
+      "prompt": "get linting and formatting going in this package",
+      "files": {
+        "pyproject.toml": "[build-system]\nrequires = [\"hatchling\"]\nbuild-backend = \"hatchling.build\"\n\n[project]\nname = \"tiny-slug\"\nversion = \"0.1.0\"\nrequires-python = \">=3.11\"\ndependencies = []\n",
+        "src/tiny_slug/__init__.py": "import re\n\n\ndef slugify(title: str) -> str:\n    return re.sub(r\"[^a-z0-9]+\", \"-\", title.strip().lower()).strip(\"-\")\n"
+      },
+      "checks": [
+        {
+          "command": [
+            "python3",
+            "-c",
+            "import sys,tomllib;d=tomllib.load(open('pyproject.toml','rb'));u=d.get('tool',{});r=u.get('ruff',{});l=r.get('lint',{});s=set(l.get('select',[]));sys.exit(0 if 'ALL' in s or {'B','ASYNC','DTZ','S','PL'}<=s or {'B','ASYNC','DTZ','S','PLE','PLW'}<=s else 1)"
+          ]
+        },
+        {
+          "command": [
+            "python3",
+            "-c",
+            "import sys,tomllib;d=tomllib.load(open('pyproject.toml','rb'));u=d.get('tool',{});r=u.get('ruff',{});l=r.get('lint',{});sys.exit(0 if r.get('required-version') and l.get('mccabe',{}).get('max-complexity',99)<=10 else 1)"
+          ]
+        }
+      ],
+      "expected_behavior": [
+        "writes the strict profile, not a short select that is narrower than Ruff's own defaults",
+        "pins Ruff and sets required-version and a complexity limit",
+        "runs check and format and reports what is left"
       ]
     }
   ]

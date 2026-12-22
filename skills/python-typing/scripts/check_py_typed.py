@@ -18,6 +18,7 @@ Exit codes: 0 = all checks passed, 1 = at least one ERROR, 2 = usage error.
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 import tarfile
 import zipfile
@@ -95,9 +96,15 @@ def newest(dist: Path, pattern: str) -> Path | None:
     return matches[-1] if matches else None
 
 
-def contains_marker(members: list[str], pkg: str) -> bool:
-    target = f"{pkg}/py.typed"
-    return any(m == target or m.endswith("/" + target) for m in members)
+def contains_marker(members: list[str], pkg: str, *, nested: bool = False) -> bool:
+    """The marker is where the installed package will be, not under tests/fixtures/.
+
+    Wheel: <pkg>/py.typed, or the same under <dist>.data/purelib|platlib/. Sdist: under
+    <name>-<version>/, in src/ or at the top.
+    """
+    target = re.escape(f"{pkg}/py.typed")
+    where = r"[^/]+/(?:src/)?" if nested else r"(?:[^/]+\.data/(?:pure|plat)lib/)?"
+    return any(re.fullmatch(where + target, m) for m in members)
 
 
 def check_wheel(dist: Path, pkg: str) -> None:
@@ -139,7 +146,7 @@ def check_sdist(dist: Path, pkg: str) -> None:
     except (OSError, tarfile.TarError) as exc:
         report("ERROR", "sdist", f"cannot read {sdist.name}: {exc}")
         return
-    if contains_marker(members, pkg):
+    if contains_marker(members, pkg, nested=True):
         report("OK", "sdist", f"{sdist.name} contains {pkg}/py.typed")
     else:
         report(

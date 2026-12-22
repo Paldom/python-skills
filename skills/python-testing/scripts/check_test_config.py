@@ -26,6 +26,7 @@ falls back to section-presence checks only and says so.
 from __future__ import annotations
 
 import argparse
+import configparser
 import re
 import sys
 from pathlib import Path
@@ -187,11 +188,23 @@ def main() -> int:
         )
 
     # --- coverage config source conflicts (.coveragerc wins) ---
-    if coveragerc.is_file() and pp_has_coverage:
-        err(
-            str(coveragerc),
-            ".coveragerc exists alongside [tool.coverage.*] in pyproject.toml — .coveragerc silently wins; keep exactly one source",
-        )
+    # .coveragerc.toml is searched before pyproject.toml too (coverage.py config docs).
+    for rc in (coveragerc, root / ".coveragerc.toml"):
+        if rc.is_file() and pp_has_coverage:
+            err(
+                str(rc),
+                f"{rc.name} exists alongside [tool.coverage.*] in pyproject.toml — {rc.name} silently wins; keep exactly one source",
+            )
+
+    # setup.cfg and tox.ini come before pyproject.toml too, once they have a coverage section.
+    for name in ("setup.cfg", "tox.ini"):
+        other = root / name
+        section = other.is_file() and re.search(r"^\[coverage:", read_text(other), re.MULTILINE)
+        if pp_has_coverage and section:
+            err(
+                str(other),
+                f"{name} has a [coverage:*] section — it silently wins over [tool.coverage.*] in pyproject.toml; keep exactly one source",
+            )
 
     # --- key-level coverage checks (TOML-aware only) ---
     if tomllib is not None and pp_has_coverage and isinstance(tool.get("coverage"), dict):
@@ -211,8 +224,15 @@ def main() -> int:
             )
 
         ini = pp_pytest_tbl.get("ini_options", {}) if isinstance(pp_pytest_tbl, dict) else {}
+        if not ini and isinstance(pp_pytest_tbl, dict):
+            ini = pp_pytest_tbl  # native [tool.pytest] (pytest >= 9) carries addopts itself
         addopts = addopts_as_string(ini.get("addopts", "")) if isinstance(ini, dict) else ""
         has_gate = "fail_under" in report or "--cov-fail-under" in addopts
+        flag = re.search(r"--cov-fail-under[=\s]+(\d+(?:\.\d+)?)", addopts)
+        threshold = float(flag.group(1)) if flag else report.get("fail_under")
+        if threshold == 0:
+            source = "--cov-fail-under in addopts" if flag else "[tool.coverage.report] fail_under"
+            err(str(pyproject), f"{source} = 0 can never fail - set 80-90")
         if not has_gate:
             warn(
                 str(pyproject),
@@ -223,6 +243,34 @@ def main() -> int:
                 str(pyproject),
                 "--cov baked into pytest addopts — every run (incl. single-test debugging) pays coverage overhead; --no-cov disables per run",
             )
+
+    # --- .coveragerc as the only coverage source: same key checks, INI syntax ---
+    if coveragerc.is_file() and not pp_has_coverage:
+        rc = configparser.ConfigParser(interpolation=None, strict=False)
+        try:
+            rc.read_string(read_text(coveragerc))
+        except configparser.Error:
+            warn(str(coveragerc), ".coveragerc could not be parsed — coverage settings not checked")
+        else:
+            if rc.get("run", "branch", fallback="").strip().lower() not in (
+                "true",
+                "1",
+                "yes",
+                "on",
+            ):
+                warn(
+                    str(coveragerc),
+                    "[run] branch is not true — line-only coverage overstates; set branch = True",
+                )
+            ini_text = read_text(pytest_ini) if pytest_ini.is_file() else ""
+            threshold = rc.get("report", "fail_under", fallback="").strip()
+            if re.fullmatch(r"0*\.?0+", threshold):
+                err(str(coveragerc), "[report] fail_under = 0 can never fail - set 80-90")
+            elif not threshold and "--cov-fail-under" not in ini_text + pp_text:
+                warn(
+                    str(coveragerc),
+                    "no coverage gate found — set fail_under under [report] (80-90), then prove it trips with a non-zero exit",
+                )
 
     for line in errors + warnings + infos:
         print(line, file=sys.stderr)

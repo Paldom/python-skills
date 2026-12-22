@@ -1,0 +1,99 @@
+{
+  "skill": "python-project-lint",
+  "cases": [
+    { "type": "should_trigger", "prompt": "find dependencies we declare but never import" },
+    { "type": "should_trigger", "prompt": "set up deptry" },
+    { "type": "should_trigger", "prompt": "we import a package that is missing from pyproject dependencies, catch that" },
+    { "type": "should_trigger", "prompt": "stop the domain package from importing the infrastructure package" },
+    { "type": "should_trigger", "prompt": "add import-linter contracts for our layers" },
+    { "type": "should_trigger", "prompt": "enforce architecture boundaries between our python modules" },
+    { "type": "should_trigger", "prompt": "circular imports keep creeping in, add a check" },
+    { "type": "should_trigger", "prompt": "unused deps + layering rules for this package pls" },
+    { "type": "should_trigger", "prompt": "is there dead code in this package? unused functions and classes" },
+    { "type": "should_not_trigger", "prompt": "set up ruff for this package" },
+    { "type": "should_not_trigger", "prompt": "ruff says an import is unused, fix it" },
+    { "type": "should_not_trigger", "prompt": "audit our dependencies for known vulnerabilities" },
+    { "type": "should_not_trigger", "prompt": "sort the imports in this file" },
+    { "type": "should_not_trigger", "prompt": "add an optional dependency group for docs" },
+    { "type": "should_not_trigger", "prompt": "mypy cannot find the module, fix the import error" },
+    { "type": "should_not_trigger", "prompt": "upgrade our pinned dependencies with uv" },
+    { "type": "should_not_trigger", "prompt": "set up strict type checking for this package" },
+    {
+      "type": "quality",
+      "prompt": "Check this package for unused and missing dependencies and gate it.",
+      "expected_behavior": [
+        "runs deptry pinned, against the source directory, and reads the findings before changing anything",
+        "fixes module-to-package name mismatches with package_module_name_map and scopes real exceptions with per_rule_ignores and a reason, not a blanket ignore",
+        "moves test-only or tooling packages to a dev group instead of deleting them blindly",
+        "wires one read-only command for CI and shows it exit non-zero on a finding"
+      ]
+    },
+    {
+      "type": "quality",
+      "prompt": "Make sure myapp.domain can never import myapp.infra.",
+      "files": {
+        "pyproject.toml": "[build-system]\nrequires = [\"hatchling\"]\nbuild-backend = \"hatchling.build\"\n\n[project]\nname = \"myapp\"\nversion = \"0.1.0\"\nrequires-python = \">=3.11\"\ndependencies = []\n",
+        "src/myapp/__init__.py": "",
+        "src/myapp/domain/__init__.py": "",
+        "src/myapp/domain/order.py": "class Order:\n    id: str\n",
+        "src/myapp/infra/__init__.py": "",
+        "src/myapp/infra/db.py": "from myapp.domain.order import Order\n\n\ndef save(order: Order) -> str:\n    return order.id\n"
+      },
+      "checks": [
+        {
+          "command": [
+            "python3",
+            "-c",
+            "import sys,tomllib;d=tomllib.load(open('pyproject.toml','rb'));u=d.get('tool',{});c=u.get('importlinter',{}).get('contracts',[]);sys.exit(0 if len(c)==1 and ((c[0].get('type')=='forbidden' and 'domain' in str(c[0].get('source_modules')) and 'infra' in str(c[0].get('forbidden_modules'))) or (c[0].get('type')=='layers' and 0<=str(c[0].get('layers')).find('infra')<str(c[0].get('layers')).find('domain'))) else 1)"
+          ]
+        }
+      ],
+      "expected_behavior": [
+        "encodes only the boundary the user described as an import-linter contract and asks before inventing further layers",
+        "sets root_package and makes the package importable for the run (installed or on PYTHONPATH)",
+        "proves the contract by showing it break on a deliberate violation, then pass once removed",
+        "handles existing violations with ignore_imports entries carrying a reason rather than weakening the contract"
+      ]
+    },
+    {
+      "type": "quality",
+      "prompt": "Find dead code in this package.",
+      "expected_behavior": [
+        "presents dead-code findings as a report to review, not a gate, and says why false positives are common (dynamic access, framework hooks)",
+        "does not delete anything without showing the list first",
+        "points unused imports and variables back to Ruff rather than adding a second tool for them"
+      ]
+    },
+    {
+      "type": "quality",
+      "prompt": "find unused dependencies in this repo and stop it from happening again",
+      "files": {
+        "pyproject.toml": "[build-system]\nrequires = [\"hatchling\"]\nbuild-backend = \"hatchling.build\"\n\n[project]\nname = \"shop\"\nversion = \"0.1.0\"\nrequires-python = \">=3.11\"\ndependencies = [\"httpx>=0.28\", \"pyyaml>=6\", \"uvicorn>=0.35\"]\n",
+        "Procfile": "web: uvicorn shop.app:app --port 8000\n",
+        "src/shop/__init__.py": "",
+        "src/shop/app.py": "import httpx\n\n\nasync def app(scope: dict, receive: object, send: object) -> None:\n    async with httpx.AsyncClient() as client:\n        await client.get(\"https://example.com\")\n"
+      },
+      "checks": [
+        {
+          "command": [
+            "python3",
+            "-c",
+            "import sys,tomllib;d=tomllib.load(open('pyproject.toml','rb'));u=d.get('tool',{});g=str(d.get('dependency-groups',{}));import re;sys.exit(0 if re.search(r'deptry==\\d',g) else 1)"
+          ]
+        },
+        {
+          "command": [
+            "python3",
+            "-c",
+            "import sys,tomllib;d=tomllib.load(open('pyproject.toml','rb'));u=d.get('tool',{});sys.exit(0 if any(x.startswith('uvicorn') for x in d['project']['dependencies']) and 'uvicorn' in str(u.get('deptry',{}).get('per_rule_ignores',{})) else 1)"
+          ]
+        }
+      ],
+      "expected_behavior": [
+        "pins deptry in the dev group and runs it",
+        "reports pyyaml as unused",
+        "keeps uvicorn, which is started from the command line and never imported, with a narrow ignore and its reason"
+      ]
+    }
+  ]
+}

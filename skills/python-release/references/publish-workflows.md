@@ -24,11 +24,11 @@ secret. Swap the publish job's last step:
     permissions:
       id-token: write
     steps:
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: dist
           path: dist/
-      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - run: uv publish
 ```
 
@@ -72,11 +72,11 @@ jobs:
         with:
           fetch-depth: 0 # PSR silently mis-computes the bump on shallow clones
           token: ${{ secrets.RELEASE_BOT_TOKEN }} # PAT/App token, NOT GITHUB_TOKEN
-      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: Semantic release
         env:
           GH_TOKEN: ${{ secrets.RELEASE_BOT_TOKEN }}
-        run: uvx --from python-semantic-release==10.6.2 semantic-release version
+        run: uvx --from python-semantic-release==10.7.0 semantic-release version
 ```
 
 Why the PAT/App token matters twice:
@@ -115,7 +115,7 @@ jobs:
       contents: write
       pull-requests: write
     steps:
-      - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+      - uses: googleapis/release-please-action@551209b7dd10cb61b2fbcdce28aa097d1e689759 # v5.0.3
         with:
           release-type: python
           token: ${{ secrets.RELEASE_BOT_TOKEN }} # so the release PR runs CI and the tag triggers publish
@@ -126,9 +126,9 @@ Notes:
 - `release-type: python` updates `pyproject.toml` (and `CHANGELOG.md`); the
   release PR is the human gate — review the proposed version and edit the
   changelog text there (curated notes beat raw commit scrapes).
-- The default `GITHUB_TOKEN` would create a release PR whose CI never runs and
-  a tag that never triggers publishing — same platform rule as above; use a
-  PAT or App token.
+- With the default `GITHUB_TOKEN` the release PR's CI waits for someone to click
+  *Approve workflows to run*, and the tag never triggers publishing — same platform
+  rule as above; use a PAT or App token for an unattended flow.
 - release-please does not know about `uv.lock`. Add a small workflow step (or
   a bot job on the release PR) that runs
   `uv lock --upgrade-package <package-name>` and commits the lockfile to the
@@ -141,29 +141,36 @@ Rehearse the whole pipeline before the first real publish:
 1. Register a trusted publisher on <https://test.pypi.org> (separate registry,
    separate "pending publisher" entry; same exact-match rules) with
    environment `testpypi`.
-2. Duplicate the publish job with the TestPyPI repository URL:
+2. Add `workflow_dispatch:` under `on:`, give the production job
+   `if: github.event_name == 'push'`, and add this job. Without the two conditions both
+   jobs start as soon as the build is done, and the rehearsal rehearses nothing:
 
 ```yaml
   publish-testpypi:
+    if: github.event_name == 'workflow_dispatch'   # started by hand, never by a tag
     needs: build
     runs-on: ubuntu-latest
     environment: testpypi
     permissions:
       id-token: write
     steps:
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: dist
           path: dist/
-      - uses: pypa/gh-action-pypi-publish@dc37677b2e1c63e2034f94d8a5b11f265b73ba33 # v1.14.2
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           repository-url: https://test.pypi.org/legacy/
           skip-existing: true
 ```
 
-3. Install from TestPyPI in a clean environment to verify (dependencies still
-   resolve from real PyPI):
-   `uv pip install --index-url https://test.pypi.org/simple/ --index-strategy unsafe-best-match <package-name>`
+3. Verify in a clean environment, in two steps. Anyone can register your dependencies'
+   names on TestPyPI, so never let one command search both indexes:
+   ```bash
+   uv pip install <each runtime dependency>     # from real PyPI
+   uv pip install --index-url https://test.pypi.org/simple/ --no-deps "<package-name>==<version>"
+   ```
+   The exact version matters: without it a green import may be the production package.
 4. Once green, delete or gate the TestPyPI job; some teams keep it as an
    early-access channel for pushes to main.
 

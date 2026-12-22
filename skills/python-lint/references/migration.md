@@ -20,7 +20,7 @@
 
 ## Migration sequence
 
-1. Install pinned Ruff: `uv add --dev "ruff==0.15.6"` (check latest, pin it).
+1. Install pinned Ruff: `uv add --dev "ruff==0.17.8"` (check latest, pin it).
 2. Translate configs using the tables below into `[tool.ruff*]` sections.
 3. Verify plugin parity (table below) for every Flake8 plugin in
    requirements/pre-commit.
@@ -136,7 +136,9 @@ Ruff has no plugin API. For an in-house plugin with no Ruff equivalent:
 
 Options, in increasing order of disruption:
 
-1. **Minimal select, grow later** — start `select = ["E", "F"]`, expand one
+1. **Minimal select, grow later** — the target is the SKILL.md step-3 profile; start
+   from tier 1 of `rule-selection.md` (never just `select = ["E", "F"]`, which is
+   weaker than an unconfigured Ruff), expand one
    prefix at a time as modules get cleaned.
 2. **Bulk-suppress, then tighten** — `uv run ruff check --add-noqa .` writes a
    targeted `# noqa` on every existing violation; the gate goes green

@@ -29,6 +29,19 @@
     {
       "type": "quality",
       "prompt": "set up github actions CI for this python package — ruff, mypy, pytest on 3.10 through 3.13",
+      "files": {
+        "pyproject.toml": "[build-system]\nrequires = [\"hatchling\"]\nbuild-backend = \"hatchling.build\"\n\n[project]\nname = \"tiny-slug\"\nversion = \"0.1.0\"\nrequires-python = \">=3.11\"\ndependencies = []\n",
+        "src/tiny_slug/__init__.py": "import re\n\n\ndef slugify(title: str) -> str:\n    return re.sub(r\"[^a-z0-9]+\", \"-\", title.strip().lower()).strip(\"-\")\n"
+      },
+      "checks": [
+        {
+          "command": [
+            "python3",
+            "-c",
+            "import glob,re,sys;t='\\n'.join(l for f in glob.glob('.github/workflows/*.y*ml') for l in open(f).read().splitlines() if not l.lstrip().startswith('#'));sys.exit(0 if re.search(r'needs\\..*result|needs\\.\\*|alls-green',t) and re.search(r'if:.*always\\(\\)',t) and re.search(r'uses:.*@[0-9a-f]{40}',t) else 1)"
+          ]
+        }
+      ],
       "expected_behavior": [
         "creates .github/workflows/ci.yml with separate lint, type-check, and test jobs that run the tools the repo already configures, via uv",
         "test job uses a matrix with quoted Python version strings so 3.10 is not parsed as the float 3.1",

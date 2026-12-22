@@ -195,7 +195,7 @@ Details, rationale, and incident history: [references/workflow-hardening.md](ref
   triggers, excessive permissions), pinned:
 
   ```bash
-  uvx zizmor==1.30.1 .github/workflows/
+  uvx zizmor==1.33.1 .github/workflows/
   ```
 
   Check https://github.com/zizmorcore/zizmor for the current release and bump the
@@ -213,7 +213,7 @@ Details, rationale, and incident history: [references/workflow-hardening.md](ref
 
 ```bash
 python3 "${CLAUDE_SKILL_DIR}/scripts/check_workflows.py" --repo .        # unpinned actions, float versions, missing if: always(), ...
-uvx zizmor==1.30.1 .github/workflows/               # security findings
+uvx zizmor==1.33.1 .github/workflows/               # security findings
 git switch -c ci-setup && git push -u origin ci-setup
 gh pr create --fill && gh pr checks --watch        # every job green, aggregator reports
 ```
@@ -247,7 +247,7 @@ rules, and — if a merge queue is on — that a queued PR actually merges.
 | Required check can't be selected in settings | It has never run. Trigger the workflow once (push/PR), then select it. |
 | Merges blocked though everything passed | Duplicate job names across workflow files make the check context ambiguous — keep job names unique repo-wide. |
 | CI passes after an agent's PR, gate is weaker | Review workflow diffs for `\|\| true`, deleted steps, loosened triggers, edited thresholds. Server-side required checks + admin enforcement are the only layer a local agent cannot self-modify around; CODEOWNERS on `.github/` (supply-chain skill) adds review. |
-| Workflow didn't trigger after a bot push/tag | Events created with the default `GITHUB_TOKEN` do not start new workflow runs — chaining needs a GitHub App token or PAT (python-release territory). |
+| Workflow didn't trigger after a bot push/tag | A push or tag made with the default `GITHUB_TOKEN` starts no workflow, and a PR it opens gets runs that wait for approval — unattended chaining needs a GitHub App token or PAT (python-release territory). |
 | Format check fails right after a Ruff release | Tool versions must come from the lockfile (`uv sync --locked`), so CI and local runs use identical versions — never `pip install ruff` unpinned in a workflow step. |
 | Cache poisoning via fork PRs | `pull_request_target` + cache write is an escalation path. Since 2026-06-26 untrusted triggers (`pull_request_target`, `issue_comment`, fork `workflow_run`) get a read-only cache token for default-branch scopes — treat that as the floor and still design as if fork-writable caches are hostile. |
 

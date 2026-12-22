@@ -31,6 +31,26 @@
     {
       "type": "quality",
       "prompt": "install agent guardrails in this python repo - hooks, settings.json, AGENTS.md, the works",
+      "files": {
+        "pyproject.toml": "[build-system]\nrequires = [\"hatchling\"]\nbuild-backend = \"hatchling.build\"\n\n[project]\nname = \"tiny-slug\"\nversion = \"0.1.0\"\nrequires-python = \">=3.11\"\ndependencies = []\n",
+        "src/tiny_slug/__init__.py": "import re\n\n\ndef slugify(title: str) -> str:\n    return re.sub(r\"[^a-z0-9]+\", \"-\", title.strip().lower()).strip(\"-\")\n"
+      },
+      "checks": [
+        {
+          "command": [
+            "python3",
+            "-c",
+            "import json,sys;h=json.load(open('.claude/settings.json')).get('hooks',{});sys.exit(0 if {'PreToolUse','PostToolUse','Stop'}<=set(h) else 1)"
+          ]
+        },
+        {
+          "command": [
+            "python3",
+            "-c",
+            "import glob,sys;t=''.join(open(f).read() for f in glob.glob('.claude/hooks/*'));sys.exit(0 if 'stop_hook_active' in t and '--no-verify' in t else 1)"
+          ]
+        }
+      ],
       "expected_behavior": [
         "audits what already exists (.claude/settings.json, hook scripts, AGENTS.md/CLAUDE.md, installed plugins) before writing anything",
         "wires hooks in .claude/settings.json with correct nesting and a thin-JSON/heavy-script split: a PreToolUse bash guard, a PostToolUse just-edited-file check scoped to the single file, and a Stop verification gate",

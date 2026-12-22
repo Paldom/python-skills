@@ -7,6 +7,91 @@ versioning: [SemVer](https://semver.org) on the plugin manifest
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-22
+
+A new skill, a strict Ruff profile, repaired hooks and checkers, and a currency pass
+over every playbook (December 2026). The lint content is based on a research run on what
+linters catch, what they miss and how teams enforce them; version claims were checked
+against PyPI and the tools' own documentation, and the configurations were run.
+
+### Added
+- **`python-project-lint`** - checks Ruff cannot do because it sees one file at a time:
+  deptry for unused, missing, transitive and misplaced dependencies; import-linter
+  contracts for layer boundaries and cycles; vulture as a report, never a gate.
+- `python-lint`: what still needs another tool and who owns each diagnostic - import
+  cycles, duplicate code, `ASYNC910`, Bandit's baseline - so a second linter is added for a
+  check and not "for coverage".
+
+### Changed
+- `python-lint`: the starter is a strict profile run on Ruff 0.17.8 - 700 rules, a superset
+  of Ruff's 407 defaults. The old nine-prefix `select` was *narrower* than an unconfigured
+  Ruff and dropped the async, datetime, security and Pylint families. It adds complexity
+  and size limits, a banned-API recipe (`TID251`), `required-version` and `force-exclude`;
+  `rule-selection.md` gains rules by defect class and adoption tiers.
+- `python-lint`: a finding that went quiet is not a fixed bug - say what the failing path
+  must do, then test it; and "safe" is the rule author's label, so read `--diff` before a
+  bulk `--fix`.
+- `python-lint/scripts/check_ruff_config.py --floor` fails a config below Ruff's default
+  families plus security, banned calls and size limits: a missing or ignored family (an
+  empty `select` included), looser or ignored size limits, no exact `required-version`.
+- `agent-guardrails`: the settings template sets `onFailure: "block"` on the guard and
+  covers `PreSkillShellCommand`; the docs say what the Stop gate does not prove.
+- `python-typing`: ty is stable (1.5.0) and usable as a CI gate without plugin needs;
+  mypy 2.5.0, pyright 1.1.414, Pyrefly 1.5.3.
+- Currency: Ruff 0.17.8 (default target py311 since 0.17), uv 0.14
+  (`uv_build>=0.14,<0.15`), import-linter 2.18, zizmor 1.33.1, pre-commit 4.7.0, build
+  1.6.1, python-semantic-release 10.7.0, cyclonedx-bom 9.0.2, current pre-commit hook revs
+  and action SHAs.
+- `python-typing`: basedpyright is no longer recommended for new setups (maintenance mode
+  since 2026-11), nor SQLAlchemy's mypy plugin (stops at mypy 1.10).
+- `python-supply-chain`: the resolver window is `exclude-newer = "7 days"` instead of a
+  fixed date, with the consequence spelled out - tools pinned to a younger release stop
+  resolving.
+- `docs/setup-prompt.md` includes `python-project-lint`. A single entry skill that runs all
+  the others was built, measured and dropped: asked to "bring this repo up to standard end
+  to end", an agent passed every gate in 4 of 5 runs without it and in 0 of 5 with it.
+- Repository tooling follows skillskit 0.4: a live harness (`scripts/live_evals.py`), a
+  quality case per skill that a machine can grade, a validator for dangling references,
+  and regression tests for the shipped checkers (`scripts/test_checkers.py`).
+
+### Fixed
+- `agent-guardrails` hooks: `lint_edited_file.py` passes `--no-fix` (a project config with
+  `fix = true` made the "report, never rewrite" hook rewrite files), treats only Ruff's
+  exit 1 as findings and handles notebooks; `stop_verify.py` survives file names with
+  spaces, fails visibly when git fails, keeps one time budget, retries once and then says
+  NOT verified, and finds the repository's own pre-commit config from a worktree or a
+  monorepo subproject; `guard_bash.py` sees commands behind backticks, `eval`, `timeout`,
+  `nice`, `xargs` and in a heredoc a shell reads, and no longer trips on heredoc text or
+  `<<<`.
+- `check_guardrails.py` knows the current hook events and which can block, errors on a
+  handler with no command and reads exec-form `args`.
+- `check_supply_chain.py` passed "hash-pinned" on a single hashed line; it now requires
+  every requirement hashed, `-r` includes too, and judges Dependabot cooldown on the
+  pip/uv entries.
+- `check_py_typed.py` accepted another package's `py.typed` in a wheel;
+  `check_test_config.py` missed native `[tool.pytest]` options and a shadowing
+  `.coveragerc`, and passed `fail_under = 0`; `check_workflows.py` passed an aggregator
+  that never tests a result, or skips one of the jobs it needs, or only catches `failure`;
+  `check_precommit_config.py` missed `.git` URLs and uninstalled hook stages;
+  `check_release_setup.py` orders versions by PEP 440 and wants `id-token: write` on
+  every publishing job.
+- Docs: the ruff pre-commit hook failing after a fix is expected; the TestPyPI rehearsal
+  installs the exact version with `--no-deps` instead of searching two indexes at once;
+  the rehearsal job no longer starts together with the production one; release SBOMs leave
+  dev dependencies out; the hooks reference covers `onFailure` and worktree hooks as
+  documented today; a flat layout needs `module-root = ""` for `uv_build`; deptry's setting
+  for dev extras
+  has a new name; `py.typed` wording matches the typing spec.
+- Hooks in this repository got the same fixes.
+
+### Known limits
+- Measured with one agent model, December 2026 (`evals/evidence.jsonl`): asked in one line,
+  `python-lint` and `python-project-lint` met the bar in 5 of 5 runs each and the same agent
+  without them in 0 of 5. The other eight skills have no outcome measurement yet.
+- No skill loaded on a request that was not its own, but all ten missed too many that were
+  (0 to 6 of 8 sealed prompts loaded, 80% is the bar) - mostly questions the model answers
+  from memory. When you want a skill, name it: `/python-lint`.
+
 ## [0.4.0] - 2026-09-10
 
 ### Changed

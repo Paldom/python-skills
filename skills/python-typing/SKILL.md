@@ -50,8 +50,8 @@ numbers are single-source and partly refuted. Decision rules that hold up:
 | --- | --- |
 | Django (django-stubs) or Pydantic plugin-dependent stack | mypy + the framework's plugin (SQLAlchemy 2.x is natively typed — its mypy plugin is deprecated and stopped at mypy 1.10) |
 | New project, no plugin needs, VS Code team | pyright (`standard`, then `strict`) |
-| Non-VS-Code editors (Neovim, Helix, Cursor) or stricter defaults wanted | basedpyright |
-| uv/Ruff shop that tolerates beta churn | pilot ty locally; keep mypy or pyright as the CI gate |
+| Non-VS-Code editors (Neovim, Helix, Cursor) | ty or Pyrefly, whose language servers are open; basedpyright only where it is already in use (maintenance mode since 2026-11) |
+| uv/Ruff shop, no plugin-dependent stack | ty (1.x) is usable as the CI gate — pin it exactly and expect diagnostics to move between minors; keep mypy where Django/Pydantic plugins are load-bearing |
 | Multi-million-LOC monorepo | evaluate Pyrefly |
 
 Commit to **one primary checker as the CI gate**. Using pyright in the editor
@@ -66,13 +66,13 @@ unpinned checker breaks CI on unrelated PRs. Substitute the current release
 from PyPI for the pins shown:
 
 ```bash
-uv add --dev "mypy==2.3.1"         # or: "pyright==1.1.413" (PyPI wrapper, bundles node)
-uv run mypy src tests               # or: uv run pyright
+uv add --dev "mypy==2.5.0"         # or: "pyright==1.1.414" (PyPI wrapper; downloads Node on first run)
+uv run mypy src                     # add `tests` once it has files; or: uv run pyright
 ```
 
-Without uv (once, for reference): `python -m pip install "mypy==2.3.1"` then
-`python -m mypy src tests`. For a ty pilot without touching deps:
-`uvx --from "ty==0.0.80" ty check src` (again, substitute the current pin; ty is still pre-1.0).
+Without uv (once, for reference): `python -m pip install "mypy==2.5.0"` then
+`python -m mypy src`. For a ty pilot without touching deps:
+`uvx --from "ty==1.5.0" ty check src` (again, substitute the current pin; ty is past 1.0, and `--error-on-warning` makes warnings fail the run).
 
 ### 4. Configure in pyproject.toml
 
@@ -103,7 +103,7 @@ pythonVersion = "3.10"
 ```
 
 ty reads `[tool.ty]` in `pyproject.toml` (or `ty.toml`); config surface is
-small and beta — check `uv run ty --help` rather than trusting stale examples.
+small and still growing — check `uv run ty --help` rather than trusting stale examples.
 
 ### 5. Set strictness — day one or ratchet, never big-bang retrofit
 
@@ -130,16 +130,17 @@ ignore_errors = true
 
 ### 6. Ship py.typed and verify the wheel (libraries)
 
-Without a `py.typed` marker, PEP 561 says checkers treat every import from
-your library as `Any` — annotations exist in source but are invisible to
-consumers, silently.
+Without a `py.typed` marker, PEP 561-compliant checkers ignore the package's
+inline annotations: mypy reports missing stubs or treats imports as `Any`; some
+checkers (pyright) may still infer from source. Do not rely on that leniency.
 
 ```bash
 touch src/<pkg>/py.typed
 ```
 
 Build backends differ on whether non-`.py` files get packaged (setuptools
-needs `[tool.setuptools.package-data]`; hatchling usually includes it), so
+includes `py.typed` by itself since 69.0 and needs `[tool.setuptools.package-data]` before
+that; hatchling usually includes it), so
 never trust the source tree — verify the artifact:
 
 ```bash
@@ -221,11 +222,12 @@ Done means all of these hold:
    not runtime-safe: Pydantic coerces by default (`"30"` becomes `30`) unless
    its own strict mode is enabled.
 8. **ty/Pyrefly maturity.** No plugin system (Django/SQLAlchemy/Pydantic
-   plugin stacks can't migrate), beta-grade churn, and migrating off pyright
+   plugin stacks can't migrate), young-1.x churn, and migrating off pyright
    can *lose* diagnostics it used to catch. ty's "gradual guarantee" (removing
    or loosening an annotation never introduces new errors — adding precision
-   may surface real ones) makes it a pleasant incremental pilot — as an editor/local tool, not yet an OSS package's CI
-   gate.
+   may surface real ones) makes it a pleasant incremental adoption path. ty 1.x can be the
+   CI gate for a package with no plugin needs; smoke-test the public API with mypy and
+   pyright too if downstream users run those.
 9. **pyright `exclude` is additive.** Custom entries are added on top of the
    defaults (`**/node_modules`, `**/__pycache__`, `**/.*`), and the defaults take
    precedence — so you cannot un-exclude a dot-directory by listing it in

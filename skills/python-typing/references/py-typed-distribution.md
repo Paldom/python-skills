@@ -10,9 +10,8 @@
 ## The core rule
 
 [PEP 561](https://peps.python.org/pep-0561/): without an (empty) `py.typed`
-marker file inside the import package, type checkers must treat every import
-from the library as `Any`. The annotations exist in your source and do
-nothing for consumers. mypy enforces this strictly (downstream users see
+marker file inside the import package, a type checker has no promise that the
+annotations are meant for consumers and may ignore them. mypy enforces this strictly (downstream users see
 `error: Skipping analyzing "yourlib": module is installed, but missing
 library stubs or py.typed marker`); pyright is more forgiving and may infer
 from library code anyway — which is why the breakage often goes unnoticed by
@@ -47,7 +46,8 @@ Prefer option 1 unless the source physically can't carry annotations.
 Build backends differ on whether non-`.py` files inside a package are
 packaged automatically. This is where `py.typed` silently disappears.
 
-**setuptools** — requires explicit config:
+**setuptools** — picks the marker up by itself since 69.0 when the package data defaults
+apply; state it explicitly anyway, because a custom `package-data` or an older pin drops it:
 
 ```toml
 [tool.setuptools.package-data]

@@ -90,7 +90,7 @@ repos:
 
   # Python lint + format. Order matters: fixer first, formatter second.
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.16.6    # keep in lockstep with the ruff version in your dev deps
+    rev: v0.17.8    # keep in lockstep with the ruff version in your dev deps
     hooks:
       - id: ruff-check          # named `ruff` on older revs
         args: [--fix, --exit-non-zero-on-fix]
@@ -133,7 +133,7 @@ Prettier route:
 
 ```yaml
   - repo: https://github.com/rbubley/mirrors-prettier   # maintained fork
-    rev: v3.9.6
+    rev: v3.10.3
     hooks:
       - id: prettier
         types_or: [yaml, markdown, json]   # never .py/.pyi — no fight with ruff
@@ -143,13 +143,13 @@ Prettier route:
         # Python formatter for Markdown.
 
   - repo: https://github.com/abravalheri/validate-pyproject
-    rev: v0.26
+    rev: v0.27
     hooks:
       - id: validate-pyproject
         additional_dependencies: ["validate-pyproject-schema-store[all]"]
 
   - repo: https://github.com/python-jsonschema/check-jsonschema
-    rev: 0.38.0
+    rev: 0.40.0
     hooks:
       - id: check-github-workflows
       - id: check-dependabot
@@ -166,7 +166,7 @@ automation, which the python-release skill owns):
 
 ```yaml
   - repo: https://github.com/compilerla/conventional-pre-commit
-    rev: v4.4.0
+    rev: v4.5.0
     hooks:
       - id: conventional-pre-commit
         stages: [commit-msg]
@@ -235,14 +235,16 @@ name: pre-commit
 on:
   pull_request:
   push: { branches: [main] }
+permissions:
+  contents: read
 jobs:
   pre-commit:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7        # pin actions to full SHAs in real use
-      - uses: actions/setup-python@v7    # (re-tagged releases are a real attack)
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with: { python-version: "3.12" }
-      - run: python -m pip install pre-commit==4.6.2   # match your uv.lock version
+      - run: python -m pip install pre-commit==4.7.0   # match your uv.lock version
       - run: pre-commit run --all-files --show-diff-on-failure
 ```
 
@@ -287,8 +289,9 @@ that were configured but never installed. It never modifies anything.
 
 ## Failure modes & gotchas
 
-- **Ruff "fixed" the files but the commit went through with the old content**
-  → `--exit-non-zero-on-fix` missing from the ruff hook args (step 2).
+- **Ruff fixed files and the commit failed** → expected: pre-commit fails any hook
+  that modifies files. Stage the fixes and recommit. `--exit-non-zero-on-fix`
+  matters only when the same fix command also runs outside pre-commit.
 - **Commit fails, developer confused, files "already fixed"** → auto-fix hooks
   leave fixes unstaged by design; `git add -u` and recommit. Say this once in
   contributor docs.

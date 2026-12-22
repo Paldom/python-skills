@@ -26,6 +26,8 @@ jobs:
         run: |
           python3 scripts/test_run_evals.py
           python3 scripts/test_validate_skills.py
+          python3 scripts/test_live_evals.py
+          python3 scripts/test_checkers.py
       - name: Install dev tooling
         run: pip install --quiet -r requirements-dev.txt
       # Same pinned ruff as .pre-commit-config.yaml and requirements-dev.txt, so a

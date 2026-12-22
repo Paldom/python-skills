@@ -1,6 +1,6 @@
 ---
 name: python-packaging
-description: Configures packaging for a Python library — pyproject.toml metadata, build backend, src layout, CLI entry points, uv lockfiles, where dev dependencies go (dependency-groups vs optional-dependencies), wheels and sdists. Use to make a project installable, set up pyproject.toml, build a wheel, move off requirements.txt, or switch to uv. Not for publishing to PyPI or release automation.
+description: Configures packaging for a Python library — pyproject.toml metadata, build backend, src layout, CLI entry points, uv lockfiles, where dev dependencies go (dependency-groups vs optional-dependencies), wheels and sdists. Use to make a project pip-installable, set up pyproject.toml, build a wheel, move off requirements.txt, or switch to uv. Not for publishing to PyPI or release automation.
 license: MIT
 ---
 
@@ -59,7 +59,7 @@ verified step.
 
 ```toml
 [build-system]
-requires = ["uv_build>=0.12,<0.13"]
+requires = ["uv_build>=0.14,<0.15"]
 build-backend = "uv_build"
 ```
 
@@ -170,7 +170,7 @@ Migrations:
 ### 6. Validate the metadata
 
 ```bash
-uvx --from 'validate-pyproject[all]==0.26' validate-pyproject pyproject.toml
+uvx --from 'validate-pyproject[all]==0.27' validate-pyproject pyproject.toml
 ```
 
 A `pyproject.toml` that parses as valid TOML can still violate the packaging
@@ -186,7 +186,7 @@ uv build        # sdist (.tar.gz) + wheel (.whl) into dist/
 
 To debug `uv_build` under any frontend, set `RUST_LOG=uv=debug`. No-uv fallback
 (once, for environments where uv is unavailable): `python -m pip install
-build==1.6.0 && python -m build` produces the same artifacts, and
+build==1.6.1 && python -m build` produces the same artifacts, and
 `pip install -e . --group dev` (pip >= 25.1; groups are not extras) replaces `uv sync` for dev installs — at the cost of
 lockfile reproducibility.
 

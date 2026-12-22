@@ -1,6 +1,6 @@
 # One-run setup prompt
 
-One paste-ready `/goal` prompt applying every skill here to a target Python project. Order follows write surfaces: packaging first; lint, typing, testing sequential (shared `pyproject.toml`, overlapping `.py` files); precommit, supply-chain, guardrails in parallel (disjoint files); CI then release last. Read-only `scripts/check_*.py` verifiers bracket the run.
+One paste-ready `/goal` prompt applying every skill here to a target Python project. Order follows write surfaces: packaging first; lint, project lint, typing, testing sequential (shared `pyproject.toml`, overlapping `.py` files); precommit, supply-chain, guardrails in parallel (disjoint files); CI then release last. Read-only `scripts/check_*.py` verifiers bracket the run.
 
 ## Prerequisites
 
@@ -25,20 +25,23 @@ never run `uv add`/`uv lock`; the orchestrator owns the lockfile.
 If anything blocks a step, report it and continue; never silently skip it.
 
 Phase 0 — baseline (read-only): verify clean git status, uv, gh auth, and
-that all nine skills are installed: python-packaging,
-python-lint, python-typing, python-testing, python-precommit,
+that all ten skills are installed: python-packaging,
+python-lint, python-project-lint, python-typing, python-testing, python-precommit,
 python-supply-chain, agent-guardrails, python-ci, python-release. Run each
-skill's verifier (check_wheel.py, check_ruff_config.py, check_py_typed.py,
+skill's verifier (check_wheel.py, check_ruff_config.py, check_project_lint.py, check_py_typed.py,
 check_test_config.py, check_precommit_config.py, check_supply_chain.py
 --github, check_guardrails.py, check_workflows.py, check_release_setup.py);
 record error counts as the baseline.
 
 Phase 1: invoke /python-packaging: metadata, build backend, src layout,
-committed uv.lock, `uv build`; check_wheel.py to 0.
+committed uv.lock, `uv build`; check_wheel.py to 0. If I want a uv freshness
+window (exclude-newer), set it now: tools pinned later must be older than it.
 
-Phase 2 (sequential — these three share pyproject.toml and overlapping .py
+Phase 2 (sequential — these four share pyproject.toml and overlapping .py
 edits): invoke /python-lint ([tool.ruff] explicit select, pinned ruff,
-repo-wide fix+format; check_ruff_config.py to 0), then /python-typing (one
+repo-wide fix+format; check_ruff_config.py --floor to 0), then
+/python-project-lint (deptry; only import boundaries I have stated;
+check_project_lint.py to 0), then /python-typing (one
 pinned checker, py.typed; check_py_typed.py to 0), then /python-testing
 (pytest + branch coverage with a proven fail_under gate;
 check_test_config.py to 0, suite green).
@@ -48,8 +51,7 @@ auto-triggering in subagents is unreliable):
 A. /python-precommit — owns .pre-commit-config.yaml and pre-commit.yml only;
    hook revs match Phase-2 pins; check_precommit_config.py to 0.
 B. /python-supply-chain — owns dependabot.yml, CODEOWNERS, SECURITY.md, gh
-   security settings; only agent allowed to touch pyproject.toml ([tool.uv]
-   exclude-newer only); check_supply_chain.py --github to 0 FAILs.
+   security settings; check_supply_chain.py --github to 0 FAILs.
 C. /agent-guardrails — owns .claude/settings.json, .claude/hooks/, AGENTS.md,
    CLAUDE.md; wire the Stop hook to the Phase-2 gate; trip every hook;
    check_guardrails.py to 0.
@@ -63,11 +65,11 @@ check_workflows.py to 0. Then /python-release — CHANGELOG, tag-triggered
 publish.yml with gated pypi environment; PyPI trusted-publisher registration
 is a HUMAN step (emit settings, leave unchecked); check_release_setup.py to 0.
 
-Phase 5: re-run all nine verifiers, pre-commit, zizmor, tests; review the
+Phase 5: re-run all ten verifiers, pre-commit, zizmor, tests; review the
 full diff for cross-file consistency (same tool versions and commands in
 pyproject.toml, pre-commit, AGENTS.md, and CI).
 
-Definition of Done: all nine verifiers exit 0 (residual warnings listed with
+Definition of Done: all ten verifiers exit 0 (residual warnings listed with
 reasons); before/after table vs baseline; manual steps as unchecked boxes,
 never marked passed; nothing committed — no --no-verify, no push.
 ````

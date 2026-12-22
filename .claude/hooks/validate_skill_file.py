@@ -36,7 +36,15 @@ def main() -> int:
             (base == "evals.json" and "evals" in parts) or "references" in parts
         ):
             return 0
-        skill_dir = os.sep.join(parts[: len(parts) - 2])  # <skill>/evals/x or <skill>/references/x
+        # <skill>/evals/x or <skill>/references/[nested/]x: cut at the last such directory.
+        # The first one after `skills/<name>`, so a nested `references/evals/` still
+        # resolves to the skill and a parent directory called `references` does not.
+        start = parts.index("skills") + 2
+        cut = next(
+            (i for i in range(start, len(parts)) if parts[i] in ("evals", "references")),
+            len(parts) - 1,
+        )
+        skill_dir = os.sep.join(parts[:cut])
         candidate = os.path.join(skill_dir, "SKILL.md")
         if not os.path.isfile(candidate):
             return 0

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PostToolUse hook (matcher: Edit|Write): ruff-check ONLY the Python file just edited.
+"""PostToolUse hook (matcher: Edit|Write|NotebookEdit): ruff-check ONLY the Python file just edited.
 
 Exit 2 cannot undo the edit (it already happened); it feeds the findings back into
 the agent's context so it self-corrects immediately. This hook reports, it does not
@@ -26,8 +26,9 @@ def main() -> int:
         payload = json.load(sys.stdin)
     except ValueError:
         return 0
-    file_path = (payload.get("tool_input") or {}).get("file_path") or ""
-    if not file_path.endswith((".py", ".pyi")):
+    tool_input = payload.get("tool_input") or {}
+    file_path = tool_input.get("file_path") or tool_input.get("notebook_path") or ""
+    if not file_path.endswith((".py", ".pyi", ".ipynb")):
         return 0
     project_dir = os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()
     if not os.path.isabs(file_path):
@@ -44,7 +45,11 @@ def main() -> int:
 
     problems: list[str] = []
     for args, label in (
-        (["check", "--force-exclude", "--output-format=concise"], "lint"),
+        # --no-fix: a project config with `fix`/`fix-only` would otherwise rewrite the file.
+        (
+            ["check", "--no-fix", "--no-fix-only", "--force-exclude", "--output-format=concise"],
+            "lint",
+        ),
         (["format", "--check", "--force-exclude"], "format"),
     ):
         try:
@@ -58,10 +63,10 @@ def main() -> int:
             )
         except (OSError, subprocess.SubprocessError):
             break  # tooling problem, not a code problem — keep what we already found
-        if proc.returncode != 0:
+        # Ruff exits 1 for findings. Anything else non-zero is tooling (ruff not a
+        # dependency here, bad config): it says nothing about the file, so skip it.
+        if proc.returncode == 1:
             out = (proc.stdout or proc.stderr).strip()
-            if "No module named ruff" in out or "not found" in out.lower():
-                return 0  # ruff is not a dependency of this project
             problems.append(f"[{label}]\n{out}")
     if not problems:
         return 0

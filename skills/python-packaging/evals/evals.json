@@ -26,6 +26,20 @@
     {
       "type": "quality",
       "prompt": "Package this library properly. It currently has a flat mylib/ directory, a setup.py, and a requirements.txt. I want a modern pyproject-based setup managed with uv.",
+      "files": {
+        "setup.py": "from setuptools import setup\n\nsetup(name=\"mylib\", version=\"0.1.0\", packages=[\"mylib\"], install_requires=[\"requests\"])\n",
+        "requirements.txt": "requests\npytest\n",
+        "mylib/__init__.py": "import requests\n\n\ndef ping(url):\n    return requests.get(url, timeout=5).status_code\n"
+      },
+      "checks": [
+        {
+          "command": [
+            "python3",
+            "-c",
+            "import sys,tomllib;d=tomllib.load(open('pyproject.toml','rb'));u=d.get('tool',{});import os;p=d.get('project',{});sys.exit(0 if 'build-system' in d and os.path.isdir('src/mylib') and 'pytest' not in str(p.get('dependencies')) and 'dependency-groups' in d and not os.path.exists('setup.py') else 1)"
+          ]
+        }
+      ],
       "expected_behavior": [
         "moves the package to a src/ layout and explains that tests then exercise the installed package instead of the working-directory copy",
         "writes a pyproject.toml with complete [project] metadata (name, version, description, readme, requires-python, license, dependencies)",

@@ -7,6 +7,7 @@
       "description": "Ruff linting, strict typing, and pre-commit hooks that catch problems before they ever reach CI.",
       "skills": [
         "python-lint",
+        "python-project-lint",
         "python-typing",
         "python-precommit"
       ]

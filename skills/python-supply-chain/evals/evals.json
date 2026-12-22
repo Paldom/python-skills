@@ -38,6 +38,20 @@
     {
       "type": "quality",
       "prompt": "set up dependabot with a cooldown for our uv project",
+      "files": {
+        "pyproject.toml": "[build-system]\nrequires = [\"hatchling\"]\nbuild-backend = \"hatchling.build\"\n\n[project]\nname = \"tiny-slug\"\nversion = \"0.1.0\"\nrequires-python = \">=3.11\"\ndependencies = []\n",
+        "src/tiny_slug/__init__.py": "import re\n\n\ndef slugify(title: str) -> str:\n    return re.sub(r\"[^a-z0-9]+\", \"-\", title.strip().lower()).strip(\"-\")\n",
+        "uv.lock": "version = 1\nrequires-python = \">=3.11\"\n\n[[package]]\nname = \"tiny-slug\"\nversion = \"0.1.0\"\nsource = { editable = \".\" }\n"
+      },
+      "checks": [
+        {
+          "command": [
+            "python3",
+            "-c",
+            "import glob,sys;t='\\n'.join(open(f).read() for f in glob.glob('.github/dependabot.y*ml'));sys.exit(0 if 'cooldown' in t and 'package-ecosystem: \"uv\"' in t.replace(\"'\",'\"').replace('ecosystem: uv','ecosystem: \"uv\"') and 'github-actions' in t else 1)"
+          ]
+        }
+      ],
       "expected_behavior": [
         "uses the uv package ecosystem for a uv.lock project (or pip with a stated reason) rather than only npm-style examples",
         "configures cooldown with default-days and explains that security-advisory updates bypass the cooldown",

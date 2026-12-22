@@ -1,4 +1,4 @@
-.PHONY: check validate lint hygiene evals test hooks
+.PHONY: check validate lint hygiene evals test hooks live release-check
 
 # The one place the ruff version is written down; ruff.toml's required-version
 # and .pre-commit-config.yaml must agree with it (required-version makes drift loud).
@@ -43,6 +43,22 @@ evals:
 test:
 	python3 scripts/test_run_evals.py
 	python3 scripts/test_validate_skills.py
+	python3 scripts/test_live_evals.py
+	python3 scripts/test_checkers.py
+
+## live: measure every skill against a real agent — routing, then outcome
+#  Needs a logged-in `claude` CLI and spends quota, so it is never part of `check`
+#  and never runs in CI. Appends to skills/<name>/evals/evidence.jsonl.
+#  Most outcome cases here run commands: LIFT_ARGS=--allow-exec lets the agent and the
+#  checks use a shell with your permissions, unsandboxed. Read the eval files first.
+live:
+	@python3 scripts/live_evals.py route; r=$$?; \
+	python3 scripts/live_evals.py lift $(LIFT_ARGS); l=$$?; \
+	exit $$(( r > l ? r : l ))
+
+## release-check: the gate, plus current and passing live evidence for every skill
+release-check: check
+	python3 scripts/live_evals.py status --require
 
 ## hooks: install the commit-time layer (pre-commit + pre-push)
 hooks:

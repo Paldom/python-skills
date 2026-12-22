@@ -24,6 +24,19 @@
     {
       "type": "quality",
       "prompt": "Set up automated PyPI releases for my uv-managed package with trusted publishing",
+      "files": {
+        "pyproject.toml": "[build-system]\nrequires = [\"hatchling\"]\nbuild-backend = \"hatchling.build\"\n\n[project]\nname = \"tiny-slug\"\nversion = \"0.1.0\"\nrequires-python = \">=3.11\"\ndependencies = []\n",
+        "src/tiny_slug/__init__.py": "import re\n\n\ndef slugify(title: str) -> str:\n    return re.sub(r\"[^a-z0-9]+\", \"-\", title.strip().lower()).strip(\"-\")\n"
+      },
+      "checks": [
+        {
+          "command": [
+            "python3",
+            "-c",
+            "import glob,re,sys;t='\\n'.join(l for f in glob.glob('.github/workflows/*.y*ml') for l in open(f).read().splitlines() if not l.lstrip().startswith('#'));sys.exit(0 if re.search(r'id-token:\\s*write',t) and re.search(r'environment:',t) and 'PYPI_API_TOKEN' not in t else 1)"
+          ]
+        }
+      ],
       "expected_behavior": [
         "asks about or determines the versioning strategy (static pyproject version vs git-tag-derived) and states the trade-off instead of silently picking one",
         "walks through registering the trusted publisher on PyPI with the exact owner, repo, workflow filename, and environment fields",

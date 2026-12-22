@@ -15,13 +15,16 @@ not a resume" — if you can't name the failure it fixes, it probably shouldn't 
 1. Read [docs/skill-authoring.md](docs/skill-authoring.md) and [docs/evals.md](docs/evals.md).
 2. Scope **one** purpose per skill. Split anything broader.
 3. Write trigger evals **before** the skill body: `skills/<name>/evals/evals.json`
-   with ≥8 should-trigger and ≥8 should-not-trigger prompts.
+   with ≥8 should-trigger and ≥8 should-not-trigger prompts, and quality cases that
+   carry deterministic `checks`.
 4. Draft `skills/<name>/SKILL.md`. Frontmatter rules that break silently if violated:
    - `name`: kebab-case, must equal the folder name.
    - `description`: **single line** (no YAML `|`/`>` block scalars — they silently
      disable the skill), third person, states what it does + when to use it + when not.
 5. Validate: `make check` (also runs on every file write via hooks, and in CI).
-6. Test triggering in a **fresh** Claude Code session with prompts from your evals.
+6. Measure it against a real agent: `python3 scripts/live_evals.py route --skill <name>`
+   and `lift --skill <name>` ([docs/evals.md](docs/evals.md)). Include the resulting
+   `evals/evidence.jsonl`. Changing an existing skill? It goes through `compare`.
 7. Update the README skill catalog table and `CHANGELOG.md`.
 
 If you work with Claude Code in this repo, the bundled `add-skill` skill walks

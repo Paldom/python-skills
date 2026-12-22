@@ -37,7 +37,8 @@ SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
 VERSION_PREFIX_RE = re.compile(r"^v?(\d+(?:\.\d+)*)")
 USES_RE = re.compile(r"^\s*(?:-\s+)?uses:\s*([^\s#]+)", re.MULTILINE)
 TOKEN_HINTS = ("PYPI_API_TOKEN", "UV_PUBLISH_TOKEN", "TWINE_PASSWORD", "TWINE_USERNAME")
-PUBLISH_HINTS = ("pypi", "uv publish", "twine upload")
+# Not bare "pypi": `pip download --index-url https://pypi.org/simple` is no publish.
+PUBLISH_HINTS = ("gh-action-pypi-publish", "uv publish", "twine upload", "upload.pypi.org")
 
 findings: list[tuple[str, str, str, str]] = []  # (level, check, path, msg)
 
@@ -57,6 +58,73 @@ def release_tuple(version: str) -> tuple[int, ...] | None:
     if not m:
         return None
     return tuple(int(p) for p in m.group(1).split("."))
+
+
+PHASE_RANK = {"a": 1, "alpha": 1, "b": 2, "beta": 2, "c": 3, "rc": 3, "pre": 3, "preview": 3}
+
+
+def tag_order(tag: str) -> tuple:
+    """PEP 440 sort key: epoch, release, then dev < a < b < rc < final < post.
+
+    `.devN` sorts before the version it leads to, `1.0-1` is a post-release, and plain
+    text order (`v1.2.0rc1` after `v1.2.0`) is never used.
+    """
+    text, _, local = tag.strip().lower().lstrip("v").partition("+")
+    epoch = re.match(r"(\d+)!", text)
+    text = text[epoch.end() :] if epoch else text
+    release = list(release_tuple(text) or ())
+    while len(release) > 1 and release[-1] == 0:  # PEP 440: 1.2 == 1.2.0
+        release.pop()
+    rest = VERSION_PREFIX_RE.sub("", text, count=1)
+    # Longer spellings first, or "beta2" matches as "b" with no number.
+    pre = re.match(r"[.\-_]?(alpha|beta|preview|pre|rc|a|b|c)[.\-_]?(\d*)", rest)
+    post = re.search(r"(?:post|rev|(?<![a-z])r(?!c))[.\-_]?(\d*)|^-(\d+)", rest)
+    dev = re.search(r"dev[.\-_]?(\d*)", rest)
+    phase = PHASE_RANK[pre.group(1)] if pre else 0 if dev and not post else 4
+    return (
+        int(epoch.group(1)) if epoch else 0,
+        tuple(release),
+        phase,
+        int(pre.group(2) or 0) if pre else 0,
+        int(post.group(1) or post.group(2) or 0) if post else -1,
+        0 if dev else 1,
+        int(dev.group(1) or 0) if dev else 0,
+        # A local segment sorts after none; its numeric parts compare as numbers, above text.
+        tuple(
+            (1, int(part), "") if part.isdigit() else (0, 0, part)
+            for part in re.split(r"[.\-_]", local)
+            if part
+        ),
+    )
+
+
+def publishing_jobs(text: str) -> list[str]:
+    """The text of each job that uploads to an index, comments removed."""
+    text = "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("#"))
+    _, _, jobs = text.partition("\njobs:")
+    first = re.search(r"^( +)\S", jobs, re.MULTILINE)
+    if not first:
+        return []
+    blocks = re.split(rf"(?m)^(?={first.group(1)}[\"']?[\w-]+[\"']?:\s*(?:#.*)?$)", jobs)
+    return [b for b in blocks if any(h in b.lower() for h in PUBLISH_HINTS)]
+
+
+def publish_job_has_oidc(text: str) -> bool:
+    """Every publishing job may mint an OIDC token.
+
+    That is `id-token: write` on the job, or at workflow level if the job sets no
+    `permissions:` of its own (a job-level map replaces the workflow one, and scopes it
+    omits are `none`). Another job's permission does not help, and one good job (the
+    TestPyPI rehearsal) does not excuse the next.
+    """
+    grant = re.compile(r"(?:^|[{,])\s*id-token:\s*write", re.MULTILINE)
+    workflow_level = bool(grant.search(text.partition("\njobs:")[0]))
+    publishing = publishing_jobs(text)
+    return bool(publishing) and all(
+        grant.search(block)
+        or (workflow_level and not re.search(r"^\s+permissions:", block, re.MULTILINE))
+        for block in publishing
+    )
 
 
 def load_toml(path: Path) -> dict | None:
@@ -147,27 +215,27 @@ def check_tags(repo: Path, version: str | None, dynamic: bool) -> None:
     if not tagged:
         add("INFO", "git-tags", str(repo), "no version-shaped tags yet (first release pending)")
         return
-    latest_tuple, latest_tag = max(tagged)
+    _, latest_tag = max(tagged, key=lambda pair: tag_order(pair[1]))
     if dynamic or version is None:
         add("OK", "git-tags", str(repo), f"latest version tag {latest_tag}")
         return
-    current = release_tuple(version)
-    if current == latest_tuple and version.strip().lstrip("v") != latest_tag.strip().lstrip("v"):
+    current, latest = tag_order(version), tag_order(latest_tag)
+    if current == latest and version.strip().lstrip("v") != latest_tag.strip().lstrip("v"):
         add(
-            "WARN",
+            "ERROR",
             "tag-sync",
             str(repo),
-            f"pyproject version {version} and latest tag {latest_tag} share a release number but "
-            "differ (prerelease/post/local segment) — the tag must equal the version exactly",
+            f"pyproject version {version} and latest tag {latest_tag} are the same version in two "
+            "spellings — the tag must equal the version exactly",
         )
-    elif current == latest_tuple:
+    elif current == latest:
         add(
             "OK",
             "tag-sync",
             str(repo),
             f"pyproject version {version} matches latest tag {latest_tag}",
         )
-    elif current and current < latest_tuple:
+    elif current < latest:
         add(
             "ERROR",
             "tag-behind",
@@ -250,8 +318,16 @@ def check_publish_workflow(wf: Path, text: str, low: str) -> None:
             rel,
             "no tag trigger found — packages should publish on explicit version tags, not every push",
         )
-    if re.search(r"^\s*id-token:\s*write", text, re.MULTILINE):
-        add("OK", "id-token", rel, "id-token: write present (OIDC)")
+    if publish_job_has_oidc(text):
+        add("OK", "id-token", rel, "id-token: write present on the publish job (OIDC)")
+    elif re.search(r"(?:^|[{,])\s*id-token:\s*write", text, re.MULTILINE):
+        add(
+            "ERROR",
+            "id-token",
+            rel,
+            "`id-token: write` is set on another job, not the one that publishes — "
+            "trusted publishing needs it on the publishing job (or at workflow level)",
+        )
     elif not any(hint in text for hint in TOKEN_HINTS):
         add(
             "ERROR",
@@ -259,14 +335,15 @@ def check_publish_workflow(wf: Path, text: str, low: str) -> None:
             rel,
             "no `id-token: write` and no token secret — trusted publishing will fail to authenticate",
         )
-    if re.search(r"^\s*environment:", text, re.MULTILINE):
-        add("OK", "environment", rel, "gated environment present")
+    jobs = publishing_jobs(text)
+    if jobs and all(re.search(r"^\s*environment:", job, re.MULTILINE) for job in jobs):
+        add("OK", "environment", rel, "gated environment on every publishing job")
     else:
         add(
             "WARN",
             "environment",
             rel,
-            "no `environment:` on the publish job — no human approval gate, and the PyPI publisher entry cannot pin one",
+            "a publishing job has no `environment:` — no human approval gate, and the PyPI publisher entry cannot pin one",
         )
     if re.search(r"^\s*workflow_call:", text, re.MULTILINE):
         add(

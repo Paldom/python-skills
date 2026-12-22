@@ -28,6 +28,19 @@
     {
       "type": "quality",
       "prompt": "Set up pre-commit for this Python project",
+      "files": {
+        "pyproject.toml": "[build-system]\nrequires = [\"hatchling\"]\nbuild-backend = \"hatchling.build\"\n\n[project]\nname = \"tiny-slug\"\nversion = \"0.1.0\"\nrequires-python = \">=3.11\"\ndependencies = []\n",
+        "src/tiny_slug/__init__.py": "import re\n\n\ndef slugify(title: str) -> str:\n    return re.sub(r\"[^a-z0-9]+\", \"-\", title.strip().lower()).strip(\"-\")\n"
+      },
+      "checks": [
+        {
+          "command": [
+            "python3",
+            "-c",
+            "import re,sys;t=open('.pre-commit-config.yaml').read();i=t.find('id: ruff-check');j=t.find('id: ruff-format');sys.exit(0 if 0<i<j and not re.search(r'rev:\\s*(main|master|HEAD)',t) and 'default_install_hook_types' in t else 1)"
+          ]
+        }
+      ],
       "expected_behavior": [
         "checks the repo first (existing config, ruff/mypy versions in dev dependencies, whether GitHub workflows exist) and pins a rev for every hook repo it writes",
         "includes hygiene hooks from pre-commit/pre-commit-hooks plus ruff-check --fix ordered before ruff-format",

@@ -47,33 +47,33 @@ repos:
       #   args: [--branch, main]
 
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.15.10          # lockstep with ruff in [dependency-groups] dev
+    rev: v0.17.8          # lockstep with ruff in [dependency-groups] dev
     hooks:
       - id: ruff-check     # `ruff` on revs before the id rename
         args: [--fix, --exit-non-zero-on-fix]
       - id: ruff-format
 
   - repo: https://github.com/rbubley/mirrors-prettier
-    rev: v3.8.2
+    rev: v3.10.3
     hooks:
       - id: prettier
         types_or: [yaml, markdown, json]
         args: [--prose-wrap=always]
 
   - repo: https://github.com/abravalheri/validate-pyproject
-    rev: v0.25
+    rev: v0.27
     hooks:
       - id: validate-pyproject
         additional_dependencies: ["validate-pyproject-schema-store[all]"]
 
   - repo: https://github.com/python-jsonschema/check-jsonschema
-    rev: 0.37.1
+    rev: 0.40.0
     hooks:
       - id: check-github-workflows
       - id: check-dependabot
 
   - repo: https://github.com/compilerla/conventional-pre-commit
-    rev: v4.0.0
+    rev: v4.5.0
     hooks:
       - id: conventional-pre-commit
         stages: [commit-msg]
@@ -218,7 +218,7 @@ automation — one non-conforming commit silently breaks automated versioning.
 
 ```yaml
   - repo: https://github.com/compilerla/conventional-pre-commit
-    rev: v4.0.0
+    rev: v4.5.0
     hooks:
       - id: conventional-pre-commit
         stages: [commit-msg]
@@ -255,7 +255,7 @@ If mirrors-mypy is chosen anyway:
 
 ```yaml
   - repo: https://github.com/pre-commit/mirrors-mypy
-    rev: v2.3.1
+    rev: v2.5.0
     hooks:
       - id: mypy
         files: ^(src|tests)/
@@ -276,7 +276,7 @@ Official hooks from [astral-sh/uv-pre-commit](https://github.com/astral-sh/uv-pr
 
 ```yaml
   - repo: https://github.com/astral-sh/uv-pre-commit
-    rev: 0.12.12
+    rev: 0.14.0
     hooks:
       - id: uv-lock        # keeps uv.lock in sync with pyproject.toml
       # - id: uv-export    # optional: syncs requirements.txt from uv.lock
@@ -309,10 +309,10 @@ extra (shown explicitly here for older revs):
 
 ```yaml
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.16.6
+    rev: v0.17.8
     hooks:
       - id: ruff-format
-        types_or: [python, pyi, jupyter, markdown]   # markdown NOT in the default set
+        types_or: [python, pyi, jupyter, markdown]   # already the default at this rev; explicit only for older revs
 ```
 
 ```toml

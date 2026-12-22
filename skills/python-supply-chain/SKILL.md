@@ -138,15 +138,15 @@ For uv projects, add a resolver-level buffer against just-published packages:
 
 ```toml
 [tool.uv]
-exclude-newer = "2026-06-27T00:00:00Z"   # resolver ignores anything published after this
+exclude-newer = "7 days"   # resolver ignores anything published in the last week
 ```
 
-uv also accepts a relative window — `exclude-newer = "7 days"` (or ISO 8601
-`P7D`) — and `exclude-newer-package` scopes the cutoff per package; run `uv lock`
-after setting it. The cutoff compares each *artifact's* upload time, not the
+Run `uv lock` right after setting it: a tool pinned to a release younger than the window
+(ruff, mypy, ty publish weekly) no longer resolves. Pin the newest version outside the
+window, or exempt that package with `exclude-newer-package`. The cutoff compares each *artifact's* upload time, not the
 release date, so a wheel uploaded late is filtered on its own.
-Two gotchas: a fixed timestamp freezes resolution in the past until someone bumps it
-(add it to the release checklist), and unlike Dependabot's cooldown it delays
+Two gotchas: a fixed timestamp (`"2026-06-27T00:00:00Z"`) freezes resolution in the past
+until someone bumps it, so prefer the window; and unlike Dependabot's cooldown it delays
 security fixes too — which is why you run *both*: `exclude-newer` guards `uv lock`
 runs on laptops and CI, cooldown guards the bot, security advisories bypass the bot's
 cooldown. Reference: <https://docs.astral.sh/uv/reference/settings/#exclude-newer>.
@@ -222,8 +222,8 @@ Two SBOM paths — pick per audience:
 gh api "repos/{owner}/{repo}/dependency-graph/sbom" --jq .sbom > sbom.spdx.json
 
 # Build-time CycloneDX from the lockfile (ship next to the wheel):
-uv export --format requirements-txt --no-emit-project -o /tmp/sbom-req.txt
-uvx --from cyclonedx-bom==7.3.1 cyclonedx-py requirements /tmp/sbom-req.txt -o sbom.cdx.json
+uv export --locked --no-default-groups --format requirements-txt --no-emit-project -o /tmp/sbom-req.txt
+uvx --from cyclonedx-bom==9.0.2 cyclonedx-py requirements /tmp/sbom-req.txt -o sbom.cdx.json
 ```
 
 For releases, attest the built artifacts with `actions/attest-build-provenance`

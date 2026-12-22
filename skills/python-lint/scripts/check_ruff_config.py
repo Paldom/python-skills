@@ -8,7 +8,11 @@ missing target-version, deprecated top-level lint keys, and
 per-file-ignores patterns that match no files.
 
 Usage:
-    python3 check_ruff_config.py [--root PATH] [--strict]
+    python3 check_ruff_config.py [--root PATH] [--strict] [--floor]
+
+--strict fails on warnings too. --floor adds errors when the config is below the
+skill's strict profile: a select narrower than Ruff's default families, no
+complexity limit, no required-version.
 
 Never modifies any file. Output is machine-readable, one finding per line:
     ERROR <file>: <message>
@@ -32,8 +36,8 @@ except ModuleNotFoundError:  # Python < 3.11
     sys.exit(2)
 
 # Lint rules that fight `ruff format` (docs.astral.sh/ruff/formatter/#conflicting-lint-rules).
-# W191/E111/E114/E117 also conflict but are preview-only rules — a plain
-# select = ["E", "W"] does not enable them, so warning on them would be noise.
+# E111/E114/E117 also conflict but are preview-only rules - a plain select = ["E"]
+# does not enable them, so they are only checked when preview is on (PREVIEW_CONFLICTS).
 FORMATTER_CONFLICTS = (  # https://docs.astral.sh/ruff/formatter/#conflicting-lint-rules (2026-09)
     "COM812",
     "COM819",
@@ -43,13 +47,41 @@ FORMATTER_CONFLICTS = (  # https://docs.astral.sh/ruff/formatter/#conflicting-li
     "Q003",
     "Q004",
     "W191",
-    "E111",
-    "E114",
-    "E117",
     "D203",
     "D206",
     "D300",
 )  # ISC001 is fine with the formatter; ISC002 conflicts only without ISC001 + allow-multiline=false
+PREVIEW_CONFLICTS = ("E111", "E114", "E117")
+# --floor: every family Ruff's own default rules come from, plus size limits (C90) and
+# banned calls (TID). `ruff check --show-settings` is the exact answer for single rules.
+MAX_COMPLEXITY = 10
+FLOOR_FAMILIES = (
+    *("E", "W", "F", "I", "N", "UP", "B", "C4", "SIM", "RUF", "PLC", "PLE", "PLR", "PLW"),
+    *("FURB", "PIE", "RET", "RSE", "TRY", "BLE", "LOG", "G", "PERF", "ASYNC", "DTZ", "S"),
+    *(
+        "C90",
+        "TID",
+        "TC",
+        "ISC",
+        "PT",
+        "PGH",
+        "FLY",
+        "YTT",
+        "EXE",
+        "FA",
+        "INT",
+        "PYI",
+        "PTH",
+        "T10",
+    ),
+)
+# [tool.ruff.lint.pylint] limits: (profile's loosest value, Ruff's default when unset).
+PYLINT_LIMITS = {
+    "max-args": (5, 5),
+    "max-branches": (12, 12),
+    "max-returns": (6, 6),
+    "max-statements": (40, 50),
+}
 LEGACY_TOOLS = ("black", "flake8", "isort", "pyupgrade", "autoflake")
 # Lint settings that belong under [tool.ruff.lint], not top-level [tool.ruff]
 DEPRECATED_TOP_LEVEL = (
@@ -144,7 +176,88 @@ def check_legacy_remnants(root: Path, pyproject: dict) -> None:
                 )
 
 
-def check_ruff_tables(root: Path, ruff: dict) -> None:
+# Shorter selectors that also cover a floor family ("S" does NOT cover "SIM").
+FAMILY_PARENTS = {
+    **dict.fromkeys(("PLC", "PLE", "PLR", "PLW"), ("PL",)),
+    "C4": ("C",),
+    "C90": ("C", "C9"),
+}
+# The floor families an unconfigured Ruff (0.16+) already enables: no `select` means these.
+DEFAULT_FAMILIES = [f for f in FLOOR_FAMILIES if f not in ("S", "C90", "TID")]
+
+
+def covering(family: str, selectors: list[str]) -> int:
+    """Specificity of the most specific selector covering `family`, 0 if none.
+
+    Ruff resolves select/ignore by specificity (longer prefix wins, ignore wins a tie),
+    so `select = ["PLE"]` with `ignore = ["PL"]` leaves PLE on. C90 has one rule: C901.
+    """
+    accepted = {family, *FAMILY_PARENTS.get(family, ())}
+    if family == "C90":
+        accepted.add("C901")
+    best = 0
+    for sel in selectors:
+        sel = sel.strip()
+        if sel == "ALL":
+            best = max(best, 1)
+        elif sel in accepted:
+            best = max(best, len(sel) + 1)
+    return best
+
+
+def family_selected(family: str, select: list[str]) -> bool:
+    """True if `select` covers a whole rule family."""
+    return covering(family, select) > 0
+
+
+def check_floor(ruff: dict, select: list[str]) -> None:
+    where = "pyproject.toml"
+    lint = ruff.get("lint", {})
+    ignored = [
+        s
+        for key in ("ignore", "extend-ignore")
+        for s in (lint.get(key) or ruff.get(key) or [])
+        if isinstance(s, str)
+    ]
+    if "select" not in lint and "select" not in ruff:  # `select = []` is a choice: no rules
+        select = DEFAULT_FAMILIES + select  # no select: Ruff's defaults plus extend-select
+    # On = selected, and not ignored by a selector at least as specific.
+    missing = [
+        f
+        for f in FLOOR_FAMILIES
+        if covering(f, select) == 0 or covering(f, ignored) >= covering(f, select)
+    ]
+    if missing:
+        err(
+            where,
+            f"floor: {', '.join(missing)} not enabled (missing from select, or ignored) — narrower than the strict profile (and, for most of these, than an unconfigured Ruff)",
+        )
+    # A limit means nothing while its rule is ignored.
+    sizes = ("C901", "PLR0911", "PLR0912", "PLR0913", "PLR0915")
+    off = [c for c in sizes if any(c.startswith(i) and len(i) > 3 for i in ignored)]
+    if off:
+        err(where, f"floor: {', '.join(off)} ignored — the size limits are not enforced")
+    limit = (lint.get("mccabe") or {}).get("max-complexity")
+    if not isinstance(limit, int):
+        err(where, "floor: no [tool.ruff.lint.mccabe] max-complexity — C901 has no explicit limit")
+    elif limit > MAX_COMPLEXITY:
+        err(where, f"floor: max-complexity = {limit} is looser than the profile's {MAX_COMPLEXITY}")
+    for key, (loosest, default) in PYLINT_LIMITS.items():
+        value = (lint.get("pylint") or {}).get(key, default)
+        if not isinstance(value, int) or value > loosest:
+            err(
+                where,
+                f"floor: [tool.ruff.lint.pylint] {key} = {value} — the profile allows {loosest}",
+            )
+    version = str(ruff.get("required-version") or "").strip()
+    if not re.fullmatch(r"(==)?\d+\.\d+\.\d+", version):
+        err(
+            where,
+            f"floor: required-version must name one exact version (got {version!r}) — a different Ruff silently changes the gate",
+        )
+
+
+def check_ruff_tables(root: Path, ruff: dict, floor: bool = False) -> None:
     where = "pyproject.toml"
 
     for key in DEPRECATED_TOP_LEVEL:
@@ -157,13 +270,22 @@ def check_ruff_tables(root: Path, ruff: dict) -> None:
     lint = ruff.get("lint", {})
     select = [s for s in (lint.get("select") or ruff.get("select") or []) if isinstance(s, str)]
     extend_select = [s for s in (lint.get("extend-select") or []) if isinstance(s, str)]
-    ignore = {s for s in (lint.get("ignore") or ruff.get("ignore") or []) if isinstance(s, str)}
+    ignore_list = [
+        s
+        for key in ("ignore", "extend-ignore")
+        for s in (lint.get(key) or ruff.get(key) or [])
+        if isinstance(s, str)
+    ]
+
+    def ignored(code: str) -> bool:  # ignore takes selectors too: "COM" covers COM812
+        return selected(code, [s for s in ignore_list if s != "ALL"])
+
     effective_select = select + extend_select
 
     if not effective_select:
         warn(
             where,
-            "no [tool.ruff.lint] select — you are on Ruff's default rule set, which changed from E+F to 413 rules in 0.16 and moves on upgrades; write an explicit select",
+            "no [tool.ruff.lint] select — you are on Ruff's default rule set, which changed from E+F to about 400 rules in 0.16 and moves on upgrades; write an explicit select",
         )
     if "ALL" in effective_select:
         warn(
@@ -174,17 +296,22 @@ def check_ruff_tables(root: Path, ruff: dict) -> None:
     # This skill's default posture is lint + `ruff format` together, so
     # formatter-conflicting rules are always worth flagging.
     if effective_select:
-        if selected("E501", effective_select) and "E501" not in ignore:
+        if selected("E501", effective_select) and not ignored("E501"):
             warn(
                 where,
                 'E501 enabled while using ruff format — the formatter owns line length; add "E501" to [tool.ruff.lint] ignore',
             )
-        for code in FORMATTER_CONFLICTS:
-            if code not in ignore and selected(code, effective_select):
+        preview = bool(lint.get("preview", ruff.get("preview")))
+        conflicts = FORMATTER_CONFLICTS + (PREVIEW_CONFLICTS if preview else ())
+        for code in conflicts:
+            if not ignored(code) and selected(code, effective_select):
                 warn(
                     where,
                     f"{code} conflicts with ruff format — remove its prefix from select or add it to ignore (docs.astral.sh/ruff/formatter/#conflicting-lint-rules)",
                 )
+
+    if floor:
+        check_floor(ruff, effective_select)
 
     pfi = lint.get("per-file-ignores") or ruff.get("per-file-ignores") or {}
     for pattern in pfi:
@@ -205,7 +332,7 @@ def check_target_version(pyproject: dict) -> None:
     if not ruff.get("target-version") and not requires:
         warn(
             "pyproject.toml",
-            "neither [tool.ruff] target-version nor project.requires-python is set — Ruff assumes py310 and UP autofixes may emit syntax your oldest runtime cannot parse",
+            "neither [tool.ruff] target-version nor project.requires-python is set — Ruff assumes py311 (py310 before 0.17) and UP autofixes may emit syntax your oldest runtime cannot parse",
         )
 
 
@@ -215,6 +342,11 @@ def main() -> int:
         "--root", type=Path, default=Path.cwd(), help="repo root to check (default: cwd)"
     )
     ap.add_argument("--strict", action="store_true", help="exit 1 on warnings too")
+    ap.add_argument(
+        "--floor",
+        action="store_true",
+        help="require Ruff's default families plus S, C90, TID and size limits",
+    )
     args = ap.parse_args()
     root = args.root.resolve()
 
@@ -247,6 +379,11 @@ def main() -> int:
             "pyproject.toml",
             f"both [tool.ruff] and {ruff_toml[0]} exist — keep exactly one config source to avoid drift",
         )
+    if ruff_toml and args.floor:
+        err(
+            ruff_toml[0],
+            "floor: config in ruff.toml is not inspected (and takes precedence over pyproject.toml) — the floor cannot be confirmed",
+        )
     if ruff_toml and ruff_cfg is None:
         warn(
             ruff_toml[0],
@@ -254,7 +391,7 @@ def main() -> int:
         )
 
     if ruff_cfg is not None:
-        check_ruff_tables(root, ruff_cfg)
+        check_ruff_tables(root, ruff_cfg, args.floor)
         check_target_version(pyproject)
     if ruff_cfg is not None or ruff_toml:
         check_legacy_remnants(root, pyproject)

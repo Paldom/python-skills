@@ -26,6 +26,22 @@
     {
       "type": "quality",
       "prompt": "Add type checking to my Python package",
+      "files": {
+        "pyproject.toml": "[build-system]\nrequires = [\"hatchling\"]\nbuild-backend = \"hatchling.build\"\n\n[project]\nname = \"tiny-slug\"\nversion = \"0.1.0\"\nrequires-python = \">=3.11\"\ndependencies = []\n",
+        "src/tiny_slug/__init__.py": "import re\n\n\ndef slugify(title: str) -> str:\n    return re.sub(r\"[^a-z0-9]+\", \"-\", title.strip().lower()).strip(\"-\")\n"
+      },
+      "checks": [
+        {
+          "file_exists": "src/tiny_slug/py.typed"
+        },
+        {
+          "command": [
+            "python3",
+            "-c",
+            "import sys,tomllib;d=tomllib.load(open('pyproject.toml','rb'));u=d.get('tool',{});m=u.get('mypy',{});p=u.get('pyright',u.get('basedpyright',{}));sys.exit(0 if m.get('strict') or p.get('typeCheckingMode')=='strict' or 'ty' in u or 'pyrefly' in u else 1)"
+          ]
+        }
+      ],
       "expected_behavior": [
         "inspects the repo (or asks) for framework dependencies like Django, SQLAlchemy, or Pydantic and for src vs flat layout before recommending a checker, and presents the mypy vs pyright vs ty choice as unsettled trade-offs rather than declaring one winner",
         "writes checker config into pyproject.toml with strictness matched to project age — strict for a new project, a documented ratchet plan for a legacy one",
@@ -68,7 +84,7 @@
       "type": "quality",
       "prompt": "should I use mypy, pyright, or ty?",
       "expected_behavior": [
-        "frames the checker race as genuinely unsettled and maps situations to checkers — plugin-dependent stacks to mypy, new projects or editor-first teams to pyright/basedpyright, risk-tolerant uv shops to a ty pilot, huge monorepos to evaluating Pyrefly",
+        "frames the checker race as genuinely unsettled and maps situations to checkers — plugin-dependent stacks to mypy, VS Code teams to pyright, other editors and uv/Ruff shops without plugin needs to ty (or Pyrefly), huge monorepos to evaluating Pyrefly, basedpyright only where it is already in use",
         "flags ty and Pyrefly maturity caveats, including the absence of a plugin system for Django/SQLAlchemy/Pydantic stacks",
         "avoids quoting benchmark multipliers or conformance percentages as fact",
         "recommends committing to one primary CI checker and warns that running two means maintaining parallel suppression comments"

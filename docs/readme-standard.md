@@ -18,7 +18,7 @@ badges           — three at most: CI, license, skills.sh
 ## Demo          — proof before prose; a GIF, cast, or a short real transcript
 ## Quick start   — the one install command, then the smallest real usage
 ## Skills        — the catalogue table; this is the product
-## <workflow>    — only when the skills compose into a sequence
+## <workflow>    — only when the skills are one flow: the entry skill first, then its steps
 ## Repository structure / agent notes
 ## Contributing · Support · License
 ```

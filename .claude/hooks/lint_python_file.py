@@ -65,7 +65,7 @@ def main() -> int:
     except ValueError:
         return 0  # unparseable event: never block on our own bug
     file_path = (payload.get("tool_input") or {}).get("file_path") or ""
-    if not file_path.endswith(".py"):
+    if not file_path.endswith((".py", ".pyi")):
         return 0
 
     project_dir = os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()
@@ -80,7 +80,12 @@ def main() -> int:
 
     problems = []
     for args, label in (
-        (["check", "--force-exclude", "--output-format=concise"], "lint"),
+        # --no-fix: a ruff config with `fix`/`fix-only` would otherwise rewrite the file
+        # under the agent, and this hook only reports.
+        (
+            ["check", "--no-fix", "--no-fix-only", "--force-exclude", "--output-format=concise"],
+            "lint",
+        ),
         (["format", "--check", "--force-exclude"], "format"),
     ):
         try:
@@ -97,9 +102,11 @@ def main() -> int:
         except (OSError, subprocess.SubprocessError):
             break  # tooling problem, not a code problem — but keep what we already found
         output = (proc.stdout or proc.stderr).strip()
-        if proc.returncode != 0:
-            if VERSION_MISMATCH in output:
-                return 0  # wrong ruff on PATH: a tooling problem, not this file's
+        if VERSION_MISMATCH in output:
+            return 0  # wrong ruff on PATH: a tooling problem, not this file's
+        # Ruff exits 1 for findings and 2 for its own errors (bad config, crash);
+        # only the first says anything about the file.
+        if proc.returncode == 1:
             problems.append((label, output))
 
     if not problems:

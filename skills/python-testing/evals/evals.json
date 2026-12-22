@@ -27,6 +27,19 @@
     {
       "type": "quality",
       "prompt": "set up pytest with coverage for my python package",
+      "files": {
+        "pyproject.toml": "[build-system]\nrequires = [\"hatchling\"]\nbuild-backend = \"hatchling.build\"\n\n[project]\nname = \"tiny-slug\"\nversion = \"0.1.0\"\nrequires-python = \">=3.11\"\ndependencies = []\n",
+        "src/tiny_slug/__init__.py": "import re\n\n\ndef slugify(title: str) -> str:\n    return re.sub(r\"[^a-z0-9]+\", \"-\", title.strip().lower()).strip(\"-\")\n"
+      },
+      "checks": [
+        {
+          "command": [
+            "python3",
+            "-c",
+            "import sys,tomllib;d=tomllib.load(open('pyproject.toml','rb'));u=d.get('tool',{});c=u.get('coverage',{});sys.exit(0 if c.get('report',{}).get('fail_under',0)>0 and c.get('run',{}).get('branch') is True else 1)"
+          ]
+        }
+      ],
       "expected_behavior": [
         "checks the installed pytest version before choosing between [tool.pytest.ini_options] and the newer [tool.pytest] table",
         "writes pytest config into pyproject.toml with testpaths and strict marker/config flags",

@@ -30,7 +30,7 @@ Tags are mutable refs. `uses: some/action@v1` executes whatever `v1` points at
 # Bad — mutable, repointable
 - uses: astral-sh/setup-uv@v5
 # Good — immutable content address + human-readable audit comment
-- uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d  # v10.0.1 (resolved 2026-09-10 — re-resolve your own)
+- uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2 (resolved 2026-12-16 — re-resolve your own)
 ```
 
 Resolve tag → commit (annotated tags: pin the `^{}` dereferenced line):
@@ -83,8 +83,8 @@ for template injection (untrusted `${{ }}` interpolation into `run:`), dangerous
 triggers, excessive permissions, impostor commits, and unpinned actions:
 
 ```bash
-uvx zizmor==1.30.1 .github/workflows/        # pin it (>= 1.28.0: 1.27.0 printed the GitHub token under -v, GHSA-f42p-wjw5-97qh); check the repo for the current release
-# no uv: python3 -m pip install zizmor==1.30.1 && zizmor .github/workflows/
+uvx zizmor==1.33.1 .github/workflows/        # pin it (>= 1.28.0: 1.27.0 printed the GitHub token under -v, GHSA-f42p-wjw5-97qh); check the repo for the current release
+# no uv: python3 -m pip install zizmor==1.33.1 && zizmor .github/workflows/
 ```
 
 Triage findings rather than blanket-silencing: template-injection findings in

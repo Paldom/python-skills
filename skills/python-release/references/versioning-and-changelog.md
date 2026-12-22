@@ -19,7 +19,7 @@ uv version --short              # print just the version (for scripts)
 uv version --output-format json # machine-readable
 ```
 
-Without uv: `uvx --from bump-my-version==1.2.4 bump-my-version bump minor`
+Without uv: `uvx --from bump-my-version==1.8.8 bump-my-version bump minor`
 (the maintained successor of bump2version) with `[tool.bumpversion]` config,
 or edit `[project] version` by hand.
 
@@ -135,7 +135,7 @@ Non-negotiables that break silently when missed:
 - Dry-running from a PR ref fails with `ERELEASEBRANCHES`-style errors; test
   release automation on a scratch repo, not via PR dry runs.
 
-Run PSR pinned, via uvx: `uvx --from python-semantic-release==10.6.0
+Run PSR pinned, via uvx: `uvx --from python-semantic-release==10.7.0
 semantic-release version` (pin so a new major of PSR cannot change release
 behavior underneath the workflow; check for the current release before
 adopting).

@@ -30,7 +30,7 @@ including version-pinned installs from releases:
 
 ```bash
 gh skill install Paldom/python-skills
-gh skill install Paldom/python-skills <skill> --pin v0.4.0
+gh skill install Paldom/python-skills <skill> --pin <tag>
 ```
 
 Or as a Claude Code plugin:
@@ -48,17 +48,20 @@ cp -r python-skills/skills/<skill-name> your-project/.claude/skills/
 ```
 
 Then just describe the task in Claude Code — the skill activates on its description —
-or invoke it explicitly with `/<skill-name>`.
+or invoke it explicitly with `/<skill-name>` (`/python-skills:<skill-name>` when
+installed as a plugin).
 
 To apply **all** skills to a project in one orchestrated run (baseline audit →
-parallel subagents → verified PR), paste the ready-made prompt from
-[docs/setup-prompt.md](docs/setup-prompt.md).
+each skill behind its verifier → before/after table), paste the ready-made prompt from
+[docs/setup-prompt.md](docs/setup-prompt.md). Every change stays uncommitted for your
+review.
 
 ## Skills
 
 | Skill | Description |
 | --- | --- |
-| [python-lint](skills/python-lint/) | Sets up and tunes Ruff linting and formatting — `[tool.ruff]` rule selection, Black/Flake8/isort migration — and fixes lint or format failures. |
+| [python-lint](skills/python-lint/) | Sets up and tunes Ruff linting and formatting — a strict `[tool.ruff]` profile with complexity limits and banned calls, Black/Flake8/isort migration — and fixes lint or format failures. |
+| [python-project-lint](skills/python-project-lint/) | Adds whole-project checks — deptry for unused, missing and misplaced dependencies, import-linter contracts for layer boundaries, dead-code reports. |
 | [python-typing](skills/python-typing/) | Sets up static type checking — choosing mypy, pyright, or ty, strict configuration, per-module overrides, shipping `py.typed` — and fixes type-check errors. |
 | [python-testing](skills/python-testing/) | Builds pytest infrastructure — layout and config, branch-coverage gates, Hypothesis property-based tests, mutation testing, multi-version runs via tox/nox/uv. |
 | [python-packaging](skills/python-packaging/) | Configures packaging — pyproject.toml metadata, build backend choice, src layout, uv project management, building and verifying wheels and sdists. |
@@ -66,7 +69,7 @@ parallel subagents → verified PR), paste the ready-made prompt from
 | [python-ci](skills/python-ci/) | Authors GitHub Actions quality gates — lint/type/test matrices, uv caching, an all-checks-passed aggregator, required checks, rulesets, action SHA pinning. |
 | [python-precommit](skills/python-precommit/) | Configures pre-commit — ruff, mypy, hygiene, commit-message and pre-push hooks, plus non-Python file formatting and validation, kept in sync with CI. |
 | [python-supply-chain](skills/python-supply-chain/) | Hardens the supply chain — Dependabot with cooldown, pip-audit, secret scanning and push protection, CodeQL, Scorecard, SBOMs, CODEOWNERS. |
-| [agent-guardrails](skills/agent-guardrails/) | Installs agentic guardrails — Claude Code hooks with the exit-code contract, a Stop gate that signs off only what the repo's pre-commit would accept, AGENTS.md rules files, vetted public skills — and troubleshoots hooks. |
+| [agent-guardrails](skills/agent-guardrails/) | Installs agentic guardrails — Claude Code hooks with the exit-code contract, a Stop gate that runs the repo's pre-commit before the agent may finish (one fix round, then a visible NOT-verified release), AGENTS.md rules files, vetted public skills — and troubleshoots hooks. |
 
 Together they implement a layered enforcement architecture for agent-era Python
 maintenance: agent hooks (instant feedback) → pre-commit (commit gate) → CI +

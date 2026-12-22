@@ -18,7 +18,7 @@ user's library repo; commands are copy-runnable there.
 
 | Situation | Backend |
 | --- | --- |
-| Pure-Python library, greenfield or modernization | `uv_build` — zero-config `src/` and flat discovery, strict metadata validation |
+| Pure-Python library, greenfield or modernization | `uv_build` — zero-config for `src/<module>/`, strict metadata validation |
 | Version must derive from git tags at build time | `hatchling` + `hatch-vcs` (uv_build has no plugin API for this; `uv-dynamic-versioning` exists but is hatchling-based) |
 | C / Cython / Rust extension modules | `setuptools` (or `maturin`/`scikit-build-core` for Rust/CMake) — uv_build does not build extensions |
 | Deep legacy setuptools config already working | keep `setuptools`, migrate metadata to `[project]` only |
@@ -32,7 +32,7 @@ and choosing the backend are independent decisions.
 
 ```toml
 [build-system]
-requires = ["uv_build>=0.12,<0.13"]
+requires = ["uv_build>=0.14,<0.15"]
 build-backend = "uv_build"
 ```
 
@@ -42,9 +42,9 @@ build-backend = "uv_build"
 - **Stability**: uv_build is marked Development Status 5 — Production/Stable on
   PyPI and has been the `uv init` default since mid-2025. uv overall is still
   pre-1.0. Assess risk for the backend and the tool separately.
-- **Layout discovery**: expects `src/<module>/__init__.py` (preferred) or
-  `./<module>/`, with `<module>` = the normalized project name
-  (`my-package` → `my_package`).
+- **Layout discovery**: expects `src/<module>/__init__.py`, with `<module>` = the
+  normalized project name (`my-package` → `my_package`). A flat layout fails to build
+  until it is declared: `[tool.uv.build-backend]` with `module-root = ""`.
 - **Constraint**: modules must be declared — one by default (the normalized
   project name), several via `module-name = ["a", "b"]`, or a namespace via
   `namespace = true` (disables safety checks; prefer the explicit list). Data

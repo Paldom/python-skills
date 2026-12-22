@@ -123,7 +123,7 @@ Two newer checkers attack the same pain structurally instead of procedurally:
 
 - **ty's gradual guarantee** — loosening or removing annotations never introduces new errors (adding precision may reveal real ones)
   elsewhere, eliminating the "annotated one function, broke ten call sites"
-  cascade. Makes file-by-file adoption genuinely safe, at beta-maturity cost.
+  cascade. Makes file-by-file adoption genuinely safe, at the cost of a young 1.x tool.
 - **Pyrefly's `suppress`** — bulk-inserts suppression comments across legacy
   code, letting aggressive inference turn on immediately with debt paid down
   later — the ratchet run in reverse.

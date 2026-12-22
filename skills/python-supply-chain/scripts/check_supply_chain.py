@@ -90,14 +90,27 @@ def check_dependabot(root: Path) -> None:
             "dependabot-actions",
             "no github-actions entry — action versions won't get update PRs",
         )
-    if re.search(r"^\s*cooldown\s*:", text, re.MULTILINE):
+    # Judge each Python entry, not the file: a cooldown on github-actions, or on one of
+    # two pip directories, says nothing about the other. An entry starts at the list dash,
+    # whatever its first key is.
+    _, _, updates = text.partition("\nupdates:")
+    dash = re.search(r"^( *)- ", updates, re.MULTILINE)
+    items = re.split(rf"(?m)^{dash.group(1)}- ", updates)[1:] if dash else []
+    python = [
+        "  " + item
+        for item in items
+        if re.search(r"""^\s*package-ecosystem:\s*["']?(?:pip|uv)["']?\s*(?:#.*)?$""", item, re.M)
+    ]
+    if python and all(re.search(r"^\s*cooldown\s*:", item, re.MULTILINE) for item in python):
         report("PASS", "dependabot-cooldown", "cooldown configured")
     else:
         report(
             "WARN",
             "dependabot-cooldown",
-            "no cooldown — freshly published (possibly malicious) versions are adopted immediately",
+            "a pip/uv entry sets no cooldown — github.com waits 3 days by default, GitHub "
+            "Enterprise Server may not wait at all; state the delay you want",
         )
+    text = "\n".join(python)
     if re.search(r"^\s*groups\s*:", text, re.MULTILINE):
         report("PASS", "dependabot-groups", "update grouping configured")
     else:
@@ -108,6 +121,28 @@ def check_dependabot(root: Path) -> None:
         )
 
 
+def requirement_lines(path: Path, seen: set[Path]) -> list[str]:
+    """Every requirement in a file and in the files it includes with `-r`.
+
+    Options (`--index-url`) are not requirements; an editable install is one, and it can
+    never be hashed. A missing include counts as an unhashed entry: nobody can vouch for it.
+    """
+    if path.resolve() in seen:
+        return []
+    seen.add(path.resolve())
+    if not path.is_file():
+        return [f"{path.name} (included, not found)"]
+    text = re.sub(r"\\\r?\n", " ", re.sub(r"(?m)(^|\s)#.*$", "", read(path)))
+    entries: list[str] = []
+    for entry in filter(None, (ln.strip() for ln in text.splitlines())):
+        include = re.match(r"(?:-r\s*|--requirement[\s=]+)(\S+)", entry)
+        if include:
+            entries += requirement_lines(path.parent / include.group(1), seen)
+        elif not entry.startswith("-") or entry.startswith(("-e", "--editable")):
+            entries.append(entry)
+    return entries
+
+
 def check_lockfile(root: Path) -> None:
     for name in ("uv.lock", "poetry.lock", "pdm.lock", "Pipfile.lock"):
         if (root / name).is_file():
@@ -115,8 +150,26 @@ def check_lockfile(root: Path) -> None:
             return
     reqs = sorted(root.glob("requirements*.txt")) + sorted(root.glob("requirements/*.txt"))
     if reqs:
-        if any("--hash=" in read(r) for r in reqs):
+        # Every requirement must carry a hash; one hashed line proves nothing.
+        seen: set[Path] = set()
+        entries = [e for r in reqs for e in requirement_lines(r, seen)]
+        # What pip accepts under --require-hashes: an exact pin (or a direct URL) and a digest.
+        digest = re.compile(
+            r"--hash=(?:sha256:[0-9a-f]{64}|sha384:[0-9a-f]{96}|sha512:[0-9a-f]{128})\b"
+        )
+
+        def usable(entry: str) -> bool:
+            spec = re.split(r";|\s--", entry, maxsplit=1)[0]  # without marker and options
+            return bool(re.search(r"===?|\s@\s", spec) and digest.search(entry))
+
+        if entries and all(usable(e) for e in entries):
             report("PASS", "lockfile", f"hash-pinned requirements ({reqs[0].name}, ...)")
+        elif any("--hash=" in e for e in entries):
+            report(
+                "WARN",
+                "lockfile",
+                "requirements are only partly hash-pinned — pip's --require-hashes needs an exact pin and a full digest on every entry",
+            )
         else:
             report(
                 "WARN",

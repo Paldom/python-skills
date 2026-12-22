@@ -45,7 +45,19 @@ Slash-invoked only: it flips repository visibility, which is hard to undo social
    copy); CI green on the latest commit.
 2. **Manual blockers — require explicit user confirmation, never assume:**
    - full-history secret scan (gitleaks/trufflehog) done;
-   - personal/private-file review done (everything ever committed goes public).
+   - personal/private-file review done (everything ever committed goes public);
+   - **nothing private leaves**: when the repo has a private brain
+     (`.local/BRAIN.md` exists), the check that note gives —
+     `brainkit --workspace <name> targets skills --check` — must exit 0 on
+     anything not yet pushed (nothing quoted from a note that is not public, no
+     credential, no generator signature). It cannot see commits already on the
+     remote: for those, the personal/private-file review above is the only check;
+   - **evidence**: `make release-check` passes — every skill has a current,
+     passing record of being loaded when it should and of beating no skill
+     (`docs/evals.md`). If it fails, show the open items and stop: shipping a
+     skill that is unmeasured, stale, or measured to hurt is the owner's call to
+     make explicitly — and then nothing in the README or the release notes may
+     call it validated.
    With `--dry-run` in `$ARGUMENTS`, stop here and report readiness instead.
 3. **Groupings:** ensure `skills.sh.json` lists every skill in exactly one group
    with an engaging one-sentence description per group (see docs/deploying.md).
