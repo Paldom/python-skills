@@ -17,10 +17,10 @@ The docs enumerate 35 lifecycle events (as of 2026-12; `PreSkillShellCommand` an
 
 | Event | Fires | Use here |
 | --- | --- | --- |
-| `PreToolUse` | before a tool call (matcher = tool name) | deny never-do commands; the only *prevention* point |
+| `PreToolUse` | before a tool call (matcher = tool name) | deny never-do commands, gate `git commit`, ask before a weaker gate is committed; the only *prevention* point |
 | `PostToolUse` | after a tool call **succeeds** | single-file feedback on the edit that just landed |
 | `PostToolUseFailure` | after a tool call fails | stderr shown in the transcript; not needed for the gates here |
-| `Stop` / `SubagentStop` | the agent wants to end its turn | run the commit gate; block once while red, re-check after one fix round, then release with a visible NOT-verified warning |
+| `Stop` / `SubagentStop` | the agent wants to end its turn | run the gate; block while red for a bounded number of fix rounds, then release with a visible NOT-verified warning (the commit stays refused) |
 | `ConfigChange` | a settings file changes mid-session (matchers `user_settings`, `project_settings`, `local_settings`, `policy_settings`, `skills`) | block an agent editing its own guardrails (`project_settings`); `policy_settings` cannot be blocked |
 | `FileChanged` | a watched path changes on disk | catch `sed -i`/heredoc writes that never pass through `Edit`; its matcher is a `\|`-separated list of literal file names, never a regex |
 | `UserPromptSubmit` | before a prompt is processed | context injection or prompt blocking (rarely needed for repo gates) |
@@ -92,7 +92,7 @@ Three levels of nesting; getting this wrong fails silently:
 - `$CLAUDE_PROJECT_DIR` is the project root where the session started — it stays
   put across `cd` and worktrees, which is why every script path uses it. Handlers
   themselves run in the *current* directory, so a script that needs the repo
-  must pick its root itself. The shipped `stop_verify.py` verifies the git worktree
+  must pick its root itself. The shipped `quality_gate.py` judges the git worktree
   of the event's `cwd` when it belongs to the same repository (same subdirectory),
   and `$CLAUDE_PROJECT_DIR` otherwise.
   Literal `$HOME` in the command string may not expand — another silent failure.

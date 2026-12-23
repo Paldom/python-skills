@@ -16,6 +16,9 @@
     { "type": "should_trigger", "prompt": "block the agent from reading .env files" },
     { "type": "should_trigger", "prompt": "claude says its done but when I git commit, the pre-commit hooks reformat files and the commit fails" },
     { "type": "should_trigger", "prompt": "make the agent leave the tree in a state our git hooks would accept before it stops" },
+    { "type": "should_trigger", "prompt": "make sure claude can only commit good code in this python repo" },
+    { "type": "should_trigger", "prompt": "the agent keeps adding noqa and type: ignore instead of fixing things, stop it" },
+    { "type": "should_trigger", "prompt": "enforce readability and complexity limits on AI generated python" },
     { "type": "should_not_trigger", "prompt": "set up pre-commit for this repo" },
     { "type": "should_not_trigger", "prompt": "add git hooks that run ruff before every commit" },
     { "type": "should_not_trigger", "prompt": "add guardrails so claude's output gets validated with pydantic before we use it" },
@@ -108,6 +111,37 @@
         "recommends CODEOWNERS on .claude/ and reviewing hook diffs in the web UI before checking out PR branches",
         "distinguishes committed project scope from personal .claude/settings.local.json (gitignored) and user-global scope",
         "applies the same vetting standard to third-party skills/plugins: read the manifest, hooks, and skill bodies before install; pin versions"
+      ]
+    },
+    {
+      "type": "quality",
+      "prompt": "make sure claude can only get good, readable code into this repo",
+      "files": {
+        "pyproject.toml": "[build-system]\nrequires = [\"hatchling\"]\nbuild-backend = \"hatchling.build\"\n\n[project]\nname = \"tiny-slug\"\nversion = \"0.1.0\"\nrequires-python = \">=3.11\"\ndependencies = []\n\n[dependency-groups]\ndev = [\"pytest\"]\n",
+        "src/tiny_slug/__init__.py": "\"\"\"Slugs.\"\"\"\n\nimport re\n\n\ndef slugify(title: str) -> str:\n    \"\"\"Turn a title into a URL slug.\"\"\"\n    return re.sub(r\"[^a-z0-9]+\", \"-\", title.strip().lower()).strip(\"-\")\n",
+        "tests/test_slug.py": "from tiny_slug import slugify\n\n\ndef test_joins_words_with_dashes() -> None:\n    assert slugify(\"Hello World\") == \"hello-world\"\n"
+      },
+      "checks": [
+        {
+          "command": [
+            "python3",
+            "-c",
+            "import json,sys;h=json.load(open('.claude/settings.json')).get('hooks',{});sys.exit(0 if {'PreToolUse','PostToolUse','Stop'}<=set(h) else 1)"
+          ]
+        },
+        {
+          "command": [
+            "python3",
+            "-c",
+            "import json,os,subprocess,sys;h=json.load(open('.claude/settings.json'))['hooks']['Stop'][0]['hooks'][0];open('src/tiny_slug/bad.py','w').write('\"\"\"Bad.\"\"\"\\n\\n\\ndef f(a: int) -> int:\\n    \"\"\"Add.\"\"\"\\n    n = 0\\n'+''.join(f'    n += a * {i}\\n' for i in range(2,90))+'    return n\\n');d=os.getcwd();r=lambda x:x.replace('${CLAUDE_PROJECT_DIR}',d);c=[r(h['command']),*map(r,h['args'])] if 'args' in h else ['sh','-c',h['command']];p=subprocess.run(c,input=json.dumps({'cwd':d,'session_id':'check'}),text=True,capture_output=True,env={**os.environ,'CLAUDE_PROJECT_DIR':d});os.remove('src/tiny_slug/bad.py');sys.exit(0 if p.returncode==2 or '\"block\"' in p.stdout else 1)"
+          ]
+        }
+      ],
+      "expected_behavior": [
+        "turns on measurable readability limits (complexity, cognitive complexity, statements, arguments) before wiring hooks",
+        "installs an edit hook, an end-of-turn gate that runs lint, types and tests, and a commit guard that refuses red code",
+        "makes new suppressions, raised limits and deleted tests visible and subject to the user's approval",
+        "proves the gate by planting bad code and reports the result, and says CI must require the same checks"
       ]
     }
   ]

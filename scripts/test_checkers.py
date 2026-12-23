@@ -37,6 +37,7 @@ def load(script: str):
     spec = importlib.util.spec_from_file_location("checked", ROOT / "skills" / script)
     module = importlib.util.module_from_spec(spec)
     sys.modules["checked"] = module
+    sys.path.insert(0, str((ROOT / "skills" / script).parent))  # modules next to it
     spec.loader.exec_module(module)
     return module
 
@@ -258,7 +259,7 @@ def test_recipes_pass_their_own_checker() -> None:
 
 
 def test_stop_gate_finds_the_repository_config() -> None:
-    mod = load("agent-guardrails/assets/hooks/stop_verify.py")
+    mod = load("agent-guardrails/assets/hooks/quality_gate.py")
     with tempfile.TemporaryDirectory() as tmp:
         sub = os.path.join(tmp, "packages", "a")
         os.makedirs(sub)
@@ -268,6 +269,25 @@ def test_stop_gate_finds_the_repository_config() -> None:
         assert mod.gate_root(sub) == tmp
         os.mkdir(os.path.join(sub, ".git"))  # a checkout of its own: do not climb out of it
         assert mod.gate_root(sub) == sub
+
+
+def test_guardrail_audit_accepts_what_the_skill_ships() -> None:
+    assets = ROOT / "skills/agent-guardrails/assets"
+    files = {f".claude/hooks/{p.name}": p.read_text() for p in (assets / "hooks").glob("*.py")}
+    files[".claude/settings.json"] = (assets / "settings.json.template").read_text()
+    files["AGENTS.md"] = "# Rules\n"
+    config = "repos:\n  - hooks:\n      - id: complexipy\n      - id: mypy\n      - id: pytest\n"
+    audit = "agent-guardrails/scripts/check_guardrails.py"
+    code, out = check(audit, files | {".pre-commit-config.yaml": config})
+    assert code == 0 and "WARN" not in out, out
+    untested = config.replace("pytest", "ruff  # not pytest")
+    code, out = check(audit, files | {".pre-commit-config.yaml": untested})
+    assert "does not run tests" in out, out
+    code, out = check(audit, files)
+    assert code == 0 and "WARN" not in out, "without pre-commit the shipped list covers it"
+    gate = files[".claude/hooks/quality_gate.py"]
+    files[".claude/hooks/quality_gate.py"] = gate.replace('"mypy"', '"ruff"')
+    assert "does not run a type checker" in check(audit, files)[1]
 
 
 GUARD = "agent-guardrails/assets/hooks/guard_bash.py"
@@ -287,6 +307,8 @@ def test_bash_guard() -> None:
         f'eval "{push}"',
         f'echo "$({push})"',
         f'echo "`{push}`"',
+        "git config core.hooksPath /dev/null",
+        "git push --no-verify",
     )
     allowed = (
         f"xargs echo {push}",
@@ -300,6 +322,8 @@ def test_bash_guard() -> None:
         f"cat <<\\EOF\n{push}\nEOF",
         f"cat <<'EOF' && bash --version\n{push}\nEOF",
         f"echo '{push}'",
+        "git config core.hooksPath; ls",
+        "git config --unset core.hooksPath",
     )
     for want, commands in ((2, blocked), (0, allowed)):
         for command in commands:

@@ -53,10 +53,11 @@ A. /python-precommit — owns .pre-commit-config.yaml and pre-commit.yml only;
 B. /python-supply-chain — owns dependabot.yml, CODEOWNERS, SECURITY.md, gh
    security settings; check_supply_chain.py --github to 0 FAILs.
 C. /agent-guardrails — owns .claude/settings.json, .claude/hooks/, AGENTS.md,
-   CLAUDE.md; wire the Stop hook to the Phase-2 gate; trip every hook;
+   CLAUDE.md; the gate must cover complexity, size, lint, types and tests;
    check_guardrails.py to 0.
 Then orchestrator: one `uv add --dev` pass for deps the subagents reported,
-pre-commit run --all-files clean, re-run the three verifiers.
+pre-commit run --all-files clean (also --hook-stage pre-push), re-run the three
+verifiers, then agent-guardrails' prove_gate.py: every line ok, no bad code gets in.
 
 Phase 4: invoke /python-ci: ci.yml running exactly the Phase-2 commands
 (check mode, uv sync --locked), all-checks-passed aggregator, SHA-pinned
@@ -69,7 +70,7 @@ Phase 5: re-run all ten verifiers, pre-commit, zizmor, tests; review the
 full diff for cross-file consistency (same tool versions and commands in
 pyproject.toml, pre-commit, AGENTS.md, and CI).
 
-Definition of Done: all ten verifiers exit 0 (residual warnings listed with
+Definition of Done: prove_gate.py and all ten verifiers exit 0 (residual warnings listed with
 reasons); before/after table vs baseline; manual steps as unchecked boxes,
 never marked passed; nothing committed — no --no-verify, no push.
 ````

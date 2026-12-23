@@ -45,6 +45,7 @@ test:
 	python3 scripts/test_validate_skills.py
 	python3 scripts/test_live_evals.py
 	python3 scripts/test_checkers.py
+	python3 scripts/test_quality_gate.py
 
 ## live: measure every skill against a real agent — routing, then outcome
 #  Needs a logged-in `claude` CLI and spends quota, so it is never part of `check`

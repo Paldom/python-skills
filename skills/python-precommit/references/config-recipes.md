@@ -53,6 +53,12 @@ repos:
         args: [--fix, --exit-non-zero-on-fix]
       - id: ruff-format
 
+  - repo: https://github.com/rohaquinlop/complexipy-pre-commit
+    rev: v9.0.0           # readability: [tool.complexipy] max-complexity-allowed
+    hooks:
+      - id: complexipy
+        exclude: ^\.claude/
+
   - repo: https://github.com/rbubley/mirrors-prettier
     rev: v3.10.3
     hooks:
@@ -85,12 +91,14 @@ repos:
         entry: uv run mypy .
         language: unsupported   # `system` on pre-commit < 4.4
         pass_filenames: false
+        always_run: true        # also when the push only deletes files
         stages: [pre-push]
       - id: pytest
         name: pytest (pre-push)
         entry: uv run pytest -q
         language: unsupported   # `system` on pre-commit < 4.4
         pass_filenames: false
+        always_run: true        # also when the push only deletes files
         stages: [pre-push]
 ```
 

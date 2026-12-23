@@ -60,7 +60,7 @@ this on" and to decide what a team may drop.
 | Imports and naming | `I`, `N`, `ICN`, `TC`, `INP` | cheap |
 | Tests, stubs, logging | `PT`, `PYI`, `LOG`, `G` | cheap |
 
-Not covered by Ruff at all: cognitive complexity, function length in lines
+Not covered by Ruff at all: cognitive complexity, function and file length in lines
 (`PLR0915` counts statements), type errors, unused dependencies, layer rules. The
 last two belong to python-project-lint.
 
@@ -73,6 +73,8 @@ linter "for coverage", which reports the same line twice under two codes.
 | Check | Owner | How to add it without overlap |
 | --- | --- | --- |
 | Wrong arguments, missing attributes, `None` misuse | one type checker | python-typing |
+| Readability of one function (cognitive complexity) | complexipy, limit 15 | `[tool.complexipy]` in the step-3 profile; keep `C90`, which measures branches |
+| File length | the agent gate's `size_limits.py` (`agent-guardrails`), which limits functions in lines too, or Pylint `too-many-lines` | one of them, not both |
 | Import cycles | import-linter `acyclic_siblings` | python-project-lint; Pylint `cyclic-import` only where Pylint already runs |
 | Copy-pasted blocks | Pylint `duplicate-code` | `pylint --disable=all --enable=duplicate-code src` as a report, not a gate |
 | Guaranteed checkpoints in Trio/AnyIO code | flake8-async `ASYNC910`/`ASYNC911` | flake8 scoped to those codes, listed in Ruff's `external` |

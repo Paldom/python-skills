@@ -95,6 +95,13 @@ repos:
       - id: ruff-check          # named `ruff` on older revs
         args: [--fix, --exit-non-zero-on-fix]
       - id: ruff-format
+
+  # Readability: fails on a function over [tool.complexipy] max-complexity-allowed (15).
+  - repo: https://github.com/rohaquinlop/complexipy-pre-commit
+    rev: v9.0.0
+    hooks:
+      - id: complexipy
+        exclude: ^\.claude/
 ```
 
 Two load-bearing details:
@@ -191,12 +198,14 @@ the mirrors-mypy isolated-env pitfall — see gotchas):
         entry: uv run mypy .
         language: unsupported
         pass_filenames: false
+        always_run: true        # also when the push only deletes files
         stages: [pre-push]
       - id: pytest
         name: pytest (pre-push)
         entry: uv run pytest -q
         language: unsupported
         pass_filenames: false
+        always_run: true        # also when the push only deletes files
         stages: [pre-push]
 ```
 

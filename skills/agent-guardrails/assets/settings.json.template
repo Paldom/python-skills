@@ -7,7 +7,7 @@
           {
             "type": "command",
             "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/guard_bash.py\"",
-            "timeout": 10,
+            "timeout": 300,
             "onFailure": "block"
           }
         ]
@@ -20,7 +20,7 @@
           {
             "type": "command",
             "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/guard_bash.py\"",
-            "timeout": 10,
+            "timeout": 300,
             "onFailure": "block"
           }
         ]

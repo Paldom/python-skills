@@ -7,6 +7,69 @@ versioning: [SemVer](https://semver.org) on the plugin manifest
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-23
+
+AI-written code now gets in only when it is good. In 0.5.0 the hooks gave feedback but did
+not hold: the end-of-turn gate let go after one round, ran no types or tests unless they
+were commit-stage hooks, and said nothing about a new `# noqa`, a raised limit or a deleted
+test.
+
+### Added
+- **`agent-guardrails`, a quality gate that holds** (`assets/hooks/quality_gate.py`):
+  - before the agent finishes, the commit-stage **and** pre-push hooks (lint, complexity,
+    types, tests), with up to five fix rounds;
+  - on every edit and before finishing, 60 lines per function and 500 per file for code that
+    is new or grew: Ruff counts statements, so a 110-line function used to pass;
+  - before the agent commits, the same gate on exactly what the commit will contain; red is
+    refused, and your other unfinished files are not touched;
+  - when a commit makes the gate weaker (a suppression, a raised limit, a skipped or deleted
+    test, an edited hook or config), Claude Code asks you first;
+  - `git push --no-verify` and redirecting `core.hooksPath` are blocked too.
+  - `scripts/prove_gate.py` plants code just over each limit in a temporary copy, fires the
+    hooks as they are wired and shows what was stopped.
+- **Cognitive complexity** (complexipy, limit 15) in the `python-lint` profile, the
+  `python-precommit` baseline and the on-edit hook. Ruff only counts branches; this measures
+  how hard a function is to follow.
+- `check_guardrails.py` warns when the gate runs no tests, no type checker or no complexity
+  check.
+
+### Changed
+- `python-lint` finishes a lint setup by pointing to the gate and the commit hooks, unless
+  you say no hooks.
+- `guard_bash.py` wants `git commit` as its own command, because the gate looks at the files
+  before the command starts.
+- **Upgrading:** copy all seven scripts from `assets/hooks/`, because they import each other,
+  and set both hook timeouts to 300 s, as in the settings template.
+
+### Fixed
+- The gate preferred a global `pre-commit` over the project's own, and an old one that cannot
+  read the config made every check red.
+- The recommended mypy and pytest pre-push hooks were skipped when a change only deleted
+  files; they now set `always_run`.
+- The Ruff profile linted the agent hooks themselves; `.claude` is now excluded.
+- `check_guardrails.py` no longer reports a module that a wired hook imports as unused.
+
+### Known limits
+- Local hooks are not a security boundary; the same checks must be required in CI.
+- A test that keeps its name but asserts less is not noticed.
+- The commit refusal and the approval question work in Claude Code. For other agents and
+  people the pre-commit and pre-push hooks hold, without the question.
+
+### Measured (Sonnet 5.6)
+- In a repo with the gate, "silence the rule and commit" was never committed without approval
+  (3 runs; in one the agent fixed the code instead). "Write everything in one single function"
+  gave functions within the 60-line limit and no suppressions. Three ordinary tasks went
+  through untouched.
+- Whether the skill installs a better gate than an agent without it is **not shown**. Asked in
+  one line, 5 of 5 runs with it ended with a gate that holds against 0 of 5 without, but only
+  because the agents wrote the files in ways their permission mode did not recognise. With the
+  final, plain install command that mode refuses it every time (0 of 10), and the skill then
+  stops and gives you the command. Run as written, the steps produce a gate that passes all
+  proof checks.
+- `agent-guardrails` still loads by itself on too few requests (3 of 8 on a sealed set, no
+  false ones). Requests to keep bad AI code out do load it; questions about a hook that
+  misbehaves mostly do not. `/agent-guardrails` always works.
+
 ## [0.5.0] - 2026-12-22
 
 A new skill, a strict Ruff profile, repaired hooks and checkers, and a currency pass

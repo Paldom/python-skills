@@ -56,11 +56,38 @@ each skill behind its verifier → before/after table), paste the ready-made pro
 [docs/setup-prompt.md](docs/setup-prompt.md). Every change stays uncommitted for your
 review.
 
+## AI code gets in only when it is good
+
+[agent-guardrails](skills/agent-guardrails/) installs hooks that hold Claude Code to
+measurable limits - complexity 10, cognitive complexity 15, 60 lines and 40 statements per
+function, 5 arguments, 500 lines per file - plus lint, types and tests:
+
+| When | What happens to bad code |
+| --- | --- |
+| The agent edits a file | It gets the findings back at once |
+| The agent wants to finish | It has to keep working |
+| The agent commits | Refused |
+| The agent adds a `noqa`, raises a limit or deletes a test | You are asked first |
+
+Ask for it in one line - "make sure Claude can only commit good code here" - and it ends by
+trying to get bad code past itself:
+
+```
+ok   cognitive complexity 17 (limit 15)
+ok   committing a type error
+ok   committing a failing test
+ok   a noqa on a long function
+gate proven: 23 checks
+```
+
+[python-precommit](skills/python-precommit/) puts the same checks in front of every other
+agent and person.
+
 ## Skills
 
 | Skill | Description |
 | --- | --- |
-| [python-lint](skills/python-lint/) | Sets up and tunes Ruff linting and formatting — a strict `[tool.ruff]` profile with complexity limits and banned calls, Black/Flake8/isort migration — and fixes lint or format failures. |
+| [python-lint](skills/python-lint/) | Sets up and tunes Ruff linting and formatting — a strict `[tool.ruff]` profile with readability limits (Ruff + complexipy) and banned calls, Black/Flake8/isort migration — and fixes lint or format failures. |
 | [python-project-lint](skills/python-project-lint/) | Adds whole-project checks — deptry for unused, missing and misplaced dependencies, import-linter contracts for layer boundaries, dead-code reports. |
 | [python-typing](skills/python-typing/) | Sets up static type checking — choosing mypy, pyright, or ty, strict configuration, per-module overrides, shipping `py.typed` — and fixes type-check errors. |
 | [python-testing](skills/python-testing/) | Builds pytest infrastructure — layout and config, branch-coverage gates, Hypothesis property-based tests, mutation testing, multi-version runs via tox/nox/uv. |
@@ -69,7 +96,7 @@ review.
 | [python-ci](skills/python-ci/) | Authors GitHub Actions quality gates — lint/type/test matrices, uv caching, an all-checks-passed aggregator, required checks, rulesets, action SHA pinning. |
 | [python-precommit](skills/python-precommit/) | Configures pre-commit — ruff, mypy, hygiene, commit-message and pre-push hooks, plus non-Python file formatting and validation, kept in sync with CI. |
 | [python-supply-chain](skills/python-supply-chain/) | Hardens the supply chain — Dependabot with cooldown, pip-audit, secret scanning and push protection, CodeQL, Scorecard, SBOMs, CODEOWNERS. |
-| [agent-guardrails](skills/agent-guardrails/) | Installs agentic guardrails — Claude Code hooks with the exit-code contract, a Stop gate that runs the repo's pre-commit before the agent may finish (one fix round, then a visible NOT-verified release), AGENTS.md rules files, vetted public skills — and troubleshoots hooks. |
+| [agent-guardrails](skills/agent-guardrails/) | **Lets AI-written code in only when it is good** — hooks that check complexity, size, lint, types and tests on every edit, before the agent finishes and before it commits, and ask you when it tries to silence a rule, raise a limit or delete a test. Plus AGENTS.md and vetting of public skills. |
 
 Together they implement a layered enforcement architecture for agent-era Python
 maintenance: agent hooks (instant feedback) → pre-commit (commit gate) → CI +

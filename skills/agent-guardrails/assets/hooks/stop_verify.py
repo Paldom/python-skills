@@ -1,112 +1,101 @@
 #!/usr/bin/env python3
-"""Stop hook: refuse to end the turn while the repo's own commit gate would reject it.
+"""Stop hook: the turn cannot end while the repository's own gate would refuse the change.
 
-Parity rule: an agent may only sign off a change set the commit gate accepts. When
-`.pre-commit-config.yaml` exists this runs pre-commit itself over the changed +
-untracked working-tree files — the same configured checks `git commit` runs (commit
-time sees staged content, so partially staged files can differ). Auto-fixing hooks
-exit non-zero AFTER repairing the tree, so it runs twice and the second verdict counts.
-Exit 2 on Stop means "keep working". The `stop_hook_active` guard is MANDATORY: the
-flag means the agent already had one fix round, so the hook re-verifies and, if still
-red, releases (exit 0). One retry, no state, no loop. A release is reported through
-`systemMessage` on stdout, because stderr on exit 0 only reaches the debug log.
-Verifies the git worktree the session is in (the event's `cwd`) when it belongs to
-this repository, else $CLAUDE_PROJECT_DIR. Stdlib only.
+Exit 2 means "keep working". The agent gets MAX_ROUNDS fix rounds per turn; then the hook lets
+go with a visible "NOT verified", because an unfixable failure would loop forever. Letting go
+is not letting in: guard_bash.py still refuses the commit. `stop_hook_active` tells a retry
+from a new turn; without a git repository there is no memory, so it is one round only.
+
+A change that weakens the gate (a suppression, a raised limit, a deleted test) is sent back
+once; after that the user sees it and decides at commit time. Checks: quality_gate.py.
 """
 
 from __future__ import annotations
 
 import json
-import os
-import shutil
-import subprocess
 import sys
-import time
 
-# No pre-commit in this repo: ONE fast, project-specific verify command (seconds,
-# not minutes — it runs at the end of every turn; the full suite belongs in CI).
-VERIFY_CMD = ["uv", "run", "ruff", "check", "."]
-# Examples: ["make", "check"] · ["uv", "run", "pytest", "-q", "-x", "tests/smoke"]
-TIMEOUT = 240  # total budget for the whole hook; keep the settings.json timeout above it,
-# because a hook that hits the outer timeout is a silent pass
-TAIL = 30
+sys.dont_write_bytecode = True  # a __pycache__ here would show up as a changed gate file
+import quality_gate as gate  # noqa: E402 - after the line above on purpose
+
+MAX_ROUNDS = 5
+FIX = (
+    "Fix the code: split the function, name the parts, handle the failing path. Do not raise a "
+    "limit, suppress a finding or skip a test."
+)
 
 
-def active_root(payload: dict, project_dir: str) -> str:
-    """The checkout to verify: the worktree the session is in, if it is one of ours.
+def say(message: str) -> int:
+    print(json.dumps({"systemMessage": message}))  # stderr is not shown on exit 0
+    return 0
 
-    CLAUDE_PROJECT_DIR stays on the starting checkout when the agent moves into a
-    git worktree; the event's `cwd` follows it. Use that worktree only when it shares
-    this repository's git dir, otherwise stay on the project dir.
-    """
 
-    def git(cwd: str, *args: str) -> str:
-        try:
-            out = subprocess.run(
-                ["git", "-C", cwd, "rev-parse", "--path-format=absolute", *args],
-                capture_output=True,
-                text=True,
-                timeout=10,
-                check=False,
-            )
-        except (OSError, subprocess.SubprocessError):
-            return ""
-        return out.stdout.strip() if out.returncode == 0 else ""
+def keep_working(message: str) -> int:
+    sys.stderr.write(message)
+    return 2
 
-    cwd = payload.get("cwd")
-    if not isinstance(cwd, str) or not os.path.isdir(cwd):
-        return project_dir
-    common = git(project_dir, "--git-common-dir")
-    here, there = git(project_dir, "--show-toplevel"), git(cwd, "--show-toplevel")
-    if not (common and here and there) or common != git(cwd, "--git-common-dir"):
-        return project_dir
-    if here == there:
-        return project_dir  # same checkout: keep the project dir (it may be a subproject)
-    # Another worktree of this repo: the same subdirectory inside it.
-    return os.path.normpath(
-        os.path.join(there, os.path.relpath(os.path.realpath(project_dir), os.path.realpath(here)))
+
+def subagent_running(payload: dict) -> bool:
+    """The tree is half done while one writes, and its result wakes this session again."""
+    tasks = payload.get("background_tasks") or []
+    return any(t.get("type") == "subagent" and t.get("status") == "running" for t in tasks)
+
+
+def open_turn(state: gate.State, session: str, again: bool) -> None:
+    """Reset the round counter and the "already said" list where they do not carry over."""
+    if state.data["session"] != session:
+        state.data.update(session=session, told=[], rounds=0)
+    if not again:
+        state.data["rounds"] = 0
+
+
+def on_red(state: gate.State, problems: str, undo: str, again: bool) -> int:
+    rounds = state.data["rounds"]
+    more = rounds < MAX_ROUNDS if state.path else not again
+    if not more:
+        return say(
+            f"stop-verify: still red after {rounds or 1} fix round(s), NOT verified. "
+            f"The agent cannot commit it like this.\n{problems}"
+        )
+    state.save(rounds=rounds + 1)
+    return keep_working(
+        f"The quality gate is red - the work is not done.\n\n{problems}\n\n{FIX}\n{undo}"
     )
 
 
-def gate_root(root: str) -> str:
-    """The nearest directory from `root` up to the checkout's top with a pre-commit config.
-
-    A session started in a monorepo subproject must still run the repository's own gate.
-    """
-    here = root
-    while True:
-        if os.path.isfile(os.path.join(here, ".pre-commit-config.yaml")):
-            return here
-        parent = os.path.dirname(here)
-        if os.path.exists(os.path.join(here, ".git")) or parent == here:
-            return root
-        here = parent
-
-
-def emit(message: str) -> None:
-    sys.stderr.write(message + "\n")
-    print(json.dumps({"systemMessage": message}))
-
-
-_DEADLINE = time.monotonic() + TIMEOUT
-
-
-def run(argv: list[str], cwd: str) -> subprocess.CompletedProcess:
-    """Run within what is left of the shared budget (not TIMEOUT per call)."""
-    remaining = _DEADLINE - time.monotonic()
-    if remaining <= 0:
-        raise subprocess.TimeoutExpired(argv, TIMEOUT)
-    return subprocess.run(
-        argv, capture_output=True, text=True, timeout=remaining, cwd=cwd, check=False
+def on_weaker(root: str, state: gate.State) -> tuple[list[str], str]:
+    """Everything the change took from the gate, and the message for what is new in it."""
+    taken = gate.taken_away(root, gate.working_tree(root))
+    fresh = [line for line in taken if line not in state.data["told"]]
+    state.save(told=[*state.data["told"], *fresh])
+    if not fresh:
+        return taken, ""
+    return taken, (
+        f"You changed what the gate checks:\n{gate.bullets(fresh)}\nUndo it and fix the code "
+        "instead. If the user asked for exactly this, leave it and say so: committing it needs "
+        "their approval."
     )
 
 
-def git_files(root: str, *args: str) -> set[str]:
-    """NUL-separated git file list: names with spaces survive, a git failure raises."""
-    proc = run(["git", *args, "-z"], root)
-    if proc.returncode != 0:
-        raise OSError(f"git {args[0]} failed: {proc.stderr.strip()}")
-    return {p for p in proc.stdout.split("\0") if p}
+def verify(root: str, state: gate.State, again: bool) -> int:
+    problems = unfinished = ""
+    try:
+        problems = gate.judge(root, state)
+    except gate.NotFinished as error:
+        unfinished = str(error)
+    taken, undo = on_weaker(root, state)
+    if problems:
+        return on_red(state, problems, undo, again)
+    if undo:
+        return keep_working(undo)
+    if unfinished:
+        return say(f"stop-verify: could not finish ({unfinished}) - NOT verified")
+    if again and taken:
+        return say(
+            "stop-verify: checks pass, but the gate itself was changed. Review before you "
+            f"approve a commit:\n{gate.bullets(taken)}"
+        )
+    return 0
 
 
 def main() -> int:
@@ -114,81 +103,19 @@ def main() -> int:
         payload = json.load(sys.stdin)
     except ValueError:
         return 0
-    active = bool(payload.get("stop_hook_active"))
-    root = active_root(payload, os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
-    root = gate_root(os.path.abspath(root))
-
-    def block(reason: str, detail: str = "") -> int:
-        tail = "\n".join(detail.splitlines()[-TAIL:])
-        if active:
-            emit(
-                "stop-verify: still failing after a fix round — releasing to avoid a loop. NOT verified: "
-                + reason
-                + ("\n" + tail if tail else "")
-            )
-            return 0
-        sys.stderr.write(reason + ("\n" + tail if tail else "") + "\n")
-        return 2
-
-    try:
-        if os.path.isfile(os.path.join(root, ".pre-commit-config.yaml")):
-            if shutil.which("pre-commit"):
-                pc = ["pre-commit"]
-            elif (
-                shutil.which("uv")
-                and run(["uv", "run", "--no-sync", "pre-commit", "--version"], root).returncode == 0
-            ):
-                pc = ["uv", "run", "--no-sync", "pre-commit"]
-            else:
-                return block(
-                    "this repo has a commit gate (.pre-commit-config.yaml) but pre-commit is not runnable. "
-                    "Install it (uv add --dev pre-commit && uv run pre-commit install --install-hooks) and "
-                    "run it on the changed files until green before finishing."
-                )
-            # Unstaged + staged + untracked; no HEAD needed, so an unborn branch works.
-            changed = git_files(root, "diff", "--relative", "--name-only", "--diff-filter=d")
-            staged = git_files(
-                root, "diff", "--cached", "--relative", "--name-only", "--diff-filter=d"
-            )
-            untracked = git_files(root, "ls-files", "--others", "--exclude-standard")
-            touched = changed | staged | untracked
-            if (
-                not touched
-                and not git_files(root, "diff", "--relative", "--name-only", "HEAD")
-                and not git_files(root, "diff", "--cached", "--relative", "--name-only")
-            ):
-                return 0  # nothing changed at all
-            # Deletion-only change sets leave no file to pass, but `always_run` hooks
-            # still have to run: `--files` with an empty list does that.
-            files = sorted(p for p in touched if os.path.isfile(os.path.join(root, p)))
-            # Paths above are relative to `root` (--relative), also in a monorepo subproject.
-            # With nothing left to pass (deletion-only), a non-existent placeholder keeps
-            # pre-commit in working-tree mode; a bare `--files` would stash and check HEAD.
-            files = files or [".stop-verify-no-files"]
-            # `-name.py` would be read as an option by pre-commit.
-            files = [f"./{p}" if p.startswith("-") else p for p in files]
-            if run([*pc, "run", "--files", *files], root).returncode == 0:
-                return 0  # clean first pass
-            second = run(
-                [*pc, "run", "--files", *files], root
-            )  # auto-fixers converge on the second run
-            if second.returncode == 0:
-                return 0
-            return block(
-                "pre-commit would reject this change set — the same gate `git commit` runs. Fix, or run "
-                f"`{' '.join(pc)} run --files <file>...` until green:",
-                second.stdout + second.stderr,
-            )
-        proc = run(VERIFY_CMD, root)
-        if proc.returncode == 0:
-            return 0
-        return block(
-            f"Verification failed ({' '.join(VERIFY_CMD)}). Fix before finishing:",
-            proc.stdout + proc.stderr,
-        )
-    except (OSError, subprocess.SubprocessError) as exc:
-        emit(f"stop-verify: could not run the gate ({exc}) — NOT verified")
+    if subagent_running(payload):
         return 0
+    root = gate.find_root(payload)
+    state = gate.State(root)
+    again = bool(payload.get("stop_hook_active"))
+    open_turn(state, payload.get("session_id", ""), again)
+    tree = gate.working_tree(root)
+    if tree and tree == gate.git(root, "rev-parse", "HEAD^{tree}"):
+        return 0  # nothing uncommitted
+    try:
+        return verify(root, state, again)
+    except Exception as error:  # a crash here would let the turn end without a word
+        return say(f"stop-verify: the gate itself failed ({error!r}) - NOT verified")
 
 
 if __name__ == "__main__":

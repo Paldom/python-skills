@@ -18,8 +18,10 @@ a clean environment goes to CI; only CI is un-bypassable.
 | Format (`ruff format`) | ✅ PostToolUse, single file, `--check` (report; auto-fix here trips the agent's stale-file check) | ✅ auto-fix | `--check` only |
 | Lint (`ruff check`) | ✅ single file, report | ✅ staged files, `--fix` | ✅ full repo, no fixes |
 | Secret scan | ✅ quick regex pass | ✅ canonical home | ✅ mandatory backstop (catches `--no-verify`) |
-| Type check | ⚠️ only if sub-second on one file | ⚠️ often too slow; mirrors-mypy env pitfalls | ✅ authoritative full run |
-| Tests | ⚠️ Stop hook, narrow fast subset | ⚠️ pre-push stage at most | ✅ full suite + coverage gate |
+| Readability limits (complexity, size) | ✅ single file, report; the Stop gate holds the turn | ✅ | ✅ |
+| Suppressions, raised limits, deleted tests | ✅ asked about when the agent commits — unique to this layer | — | CODEOWNERS on gate files |
+| Type check | ⚠️ not on edit; ✅ Stop gate | ⚠️ often too slow; mirrors-mypy env pitfalls | ✅ authoritative full run |
+| Tests | ✅ Stop gate and the agent's commit, fast suite | ⚠️ pre-push stage at most | ✅ full suite + coverage gate |
 | Dangerous commands (`--no-verify`, force-push, bare pip) | ✅ PreToolUse deny — unique to this layer | — | ruleset blocks force-push server-side |
 | Protected paths (`.env`, lockfiles, `.github/`) | ✅ PreToolUse deny, pre-write | — | CODEOWNERS + rulesets |
 | Whole-diff / cross-file checks | ❌ hooks see one action | ✅ | ✅ |
@@ -35,9 +37,9 @@ a clean environment goes to CI; only CI is un-bypassable.
   at pre-commit. Sub-second budget; the hook runs on every matching call.
 - Turn-level verification ("don't say done with red checks") → Stop hook.
   When the repo has pre-commit, the Stop hook runs *that config* over the
-  change set (`pre-commit run --files`) — delegation, not duplication: the
-  same gate, evaluated before sign-off instead of at commit. Otherwise one
-  fast verify command. CI stays the real gate.
+  change set (`pre-commit run --files`, commit and pre-push stage) — delegation, not
+  duplication: the same gate, evaluated before sign-off instead of at commit. Otherwise
+  the `VERIFY_CMDS` list. Content that already passed is not checked again. CI stays the real gate.
 - Whole-diff, contributor-agnostic checks → pre-commit.
 - Slow, environment-dependent, or security-critical → CI (security-critical
   runs at pre-commit AND CI).

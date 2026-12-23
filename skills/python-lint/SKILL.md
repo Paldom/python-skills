@@ -81,7 +81,7 @@ required-version = "==0.17.8"     # a different Ruff refuses to run
 target-version = "py311"          # lowest Python you support; gates UP rewrites
 line-length = 88
 force-exclude = true              # excludes hold even when files are passed by path
-extend-exclude = ["migrations"]   # generated code, if any
+extend-exclude = ["migrations", ".claude"]   # generated code; agent hook scripts
 
 [tool.ruff.lint]
 select = [
@@ -119,6 +119,10 @@ known-first-party = ["yourpackage"]
 [tool.ruff.format]
 quote-style = "double"
 docstring-code-format = true      # formats Python snippets inside docstrings
+
+[tool.complexipy]                 # uv add --dev complexipy; run: uv run complexipy
+paths = ["src", "tests"]
+max-complexity-allowed = 15       # cognitive complexity: how hard a function is to follow
 ```
 
 This is the strict profile and the default for new code: 700 rules on Ruff 0.17.8,
@@ -133,8 +137,10 @@ a superset of Ruff's own 407 defaults. Non-obvious decisions baked into this blo
   and `required-version` matter as much as the list. Review the diff of
   `ruff check --show-settings` when bumping the pin.
 - **Limits are the loosest this profile ships with** (complexity 10, 5 args, 40
-  statements). Tighten per repo; never raise them to make a gate pass. Ruff has no
-  cognitive-complexity rule and counts statements, not lines.
+  statements, cognitive complexity 15). Tighten per repo; never raise them to make a
+  gate pass. Ruff counts branches and statements; **complexipy** adds the readability
+  measure Ruff lacks: nested code scores higher than flat code with the same branches.
+  On old code record a baseline with `complexipy --snapshot-create`.
 - **`banned-api` (`TID251`) is the policy hook**: one line per call or import the
   project forbids, each with the replacement in `msg`.
 - **`ignore = ["E501", "W191"]` whenever the formatter is enabled** — `ruff format`
@@ -239,9 +245,18 @@ For what remains:
 ### 7. Verify done
 
 ```bash
-uv run ruff check . && uv run ruff format --check . && echo LINT-OK
+uv run ruff check . && uv run ruff format --check . && uv run complexipy && echo LINT-OK
 python3 "${CLAUDE_SKILL_DIR}/scripts/check_ruff_config.py" --root . --floor
 ```
+
+### 8. Make it binding
+
+A limit nobody is stopped by is a suggestion. When the task is to set up or tighten
+linting, finish with the `agent-guardrails` skill (hooks that hold a coding agent to
+these limits on every edit, before it finishes and before it commits) and
+`python-precommit` (the same checks for everyone who commits), unless the user said
+no. Not installed → name them in the report. A plain "fix these lint errors" task
+stops at step 7.
 
 ## Output spec
 
@@ -252,7 +267,7 @@ Done means all of:
   limits, `E501` ignored while the formatter is in use, and a resolved
   `target-version` (or `requires-python`).
 - Ruff pinned in dev dependencies and `required-version` in config.
-- `uv run ruff check .` and `uv run ruff format --check .` both exit 0.
+- `uv run ruff check .`, `uv run ruff format --check .` and `uv run complexipy` exit 0.
 - No leftover `.flake8` / `.isort.cfg` / `[tool.black]` / `[tool.isort]`, and no
   black/flake8/isort in dev dependencies (unless the documented hybrid pattern).
 - Migrations: the mechanical reformat isolated in its own commit; suppressions

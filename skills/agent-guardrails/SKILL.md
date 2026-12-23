@@ -1,17 +1,23 @@
 ---
 name: agent-guardrails
-description: Installs agentic guardrails into a Python repo — Claude Code hooks, a Stop gate that signs off only what pre-commit accepts, vetted public skills — and troubleshoots hooks that don't fire or block. Use for 'add Claude Code hooks', 'write an AGENTS.md', 'make this repo agent-ready', 'agent keeps bypassing checks', 'agent says done but pre-commit fails'. Not for authoring the pre-commit config.
+description: Installs hooks that let AI-written code into a Python repo only when it is good - complexity, lint, types and pytest runs checked on every edit, before the agent finishes and at every commit. Use when asked to enforce code quality or rules on Claude, to add or fix a Claude Code hook (PreToolUse, Edit, Stop), to stop Claude bypassing checks or using pip, or to write an AGENTS.md. Not for the pre-commit config.
 license: MIT
 ---
 
 # agent-guardrails
 
-Install the agent-facing enforcement layer of a Python repo: Claude Code hooks
-that give a coding agent instant, deterministic feedback (and hard-block the
-few things it must never do), the settings wiring that ships them, a concise
-rules file, and vetted public skills. The failure this skill fixes is
-advisory-only guardrails — rules the model forgets under context pressure,
-hooks that silently never fire, and `exit 1` "blocks" that block nothing.
+Make code quality a condition for AI-written code in a Python repo, not advice:
+Claude Code hooks, their settings, a concise rules file, and vetted public skills.
+The failures this skill fixes: rules the model forgets, hooks that never fire or
+"block" with `exit 1`, a Stop hook that lets go after one try, and agents that turn a
+red check green with a `# noqa`, a higher limit or a deleted test.
+
+| Moment | What runs | Bad code |
+| --- | --- | --- |
+| Every edit | Ruff and complexipy on that one file | findings go back to the agent at once |
+| Agent wants to finish | the repo's commit **and** pre-push checks (lint, complexity, types, tests), length limits | must keep working, up to 5 fix rounds, then a visible "NOT verified" |
+| Agent runs `git commit` | the same gate again (instant if it just passed) | refused |
+| Agent commits a *weaker gate*: new `noqa` / `type: ignore`, raised limit, skipped or deleted test, edited hook | comparison with `HEAD` | the user is asked first |
 
 ## When NOT to use
 
@@ -88,34 +94,69 @@ best source of new lines.
 
 ### 3. Hooks — the deterministic layer
 
-Copy the three hook scripts from [assets/hooks/](assets/hooks/) into
-`.claude/hooks/`, make them executable, then wire
-[assets/settings.json.template](assets/settings.json.template) into
-`.claude/settings.json`. The architecture is thin JSON, heavy script: the
+**First make readability measurable.** The gate enforces what the tools measure, so
+these limits must be configured (python-lint's strict profile has them): complexity 10
+(`C901`), cognitive complexity 15 (complexipy), 40 statements (`PLR0915`), 5 arguments
+(`PLR0913`), 12 branches (`PLR0912`). The hooks add what Ruff cannot measure: 60 lines per
+function and 500 per file (`size_limits.py`). And the gate must include types and tests: pre-push
+hooks in `.pre-commit-config.yaml` (python-precommit), or lines in `VERIFY_CMDS`. The gate
+must start green: baseline old findings, never raise a limit.
+
+Copy all scripts from [assets/hooks/](assets/hooks/), **then** wire them, in this one
+command and nothing else in it:
+
+```bash
+mkdir -p .claude/hooks && cp "${CLAUDE_SKILL_DIR}"/assets/hooks/*.py .claude/hooks/ && cp -n "${CLAUDE_SKILL_DIR}/assets/settings.json.template" .claude/settings.json
+```
+
+Never write `settings.json` before the scripts are there: the guard fails closed, so a
+missing script blocks every shell command in the project. Copying refused → stop and give
+the user this command. `cp -n` keeps an existing `settings.json`: merge the template's hooks
+into it by hand.
+Exclude `.claude` in Ruff (`extend-exclude`), or the profile lints the hooks themselves. No
+git repository yet → `git init` first; the gate compares with the last commit. The architecture is thin JSON, heavy script: the
 settings file only routes events; logic lives in versioned scripts.
 
 | Goal | Event + matcher | Script |
 | --- | --- | --- |
 | Block dangerous bash (`--no-verify`, `SKIP=`, hooksPath tricks, force-push main, bare pip, broad `rm -rf`) | `PreToolUse` on `Bash` | `guard_bash.py` |
-| Instant ruff feedback on the Python file just edited (report, never rewrite) | `PostToolUse` on `Edit\|Write\|NotebookEdit` | `lint_edited_file.py` |
-| Sign off only what the commit gate would accept | `Stop` | `stop_verify.py` |
+| Commit only what the gate accepts; a weaker gate needs the user's yes | same hook, on `git commit` | `guard_bash.py` → `quality_gate.py` |
+| Instant Ruff and complexity feedback on the file just edited (report, never rewrite) | `PostToolUse` on `Edit\|Write\|NotebookEdit` | `lint_edited_file.py` |
+| No finishing on red code | `Stop` | `stop_verify.py` → `quality_gate.py` |
 
-All three are stdlib Python (no `jq`): the bash guard lexes the command
+All are stdlib Python (no `jq`): the bash guard lexes the command
 (wrappers, `bash -c`, newlines, `git -c`/`-C` options) instead of grepping it,
 so `git push origin HEAD:main --force`, `git -c core.hooksPath=/dev/null commit`
 and `python3.12 -m pip` are caught, and `git commit -uno` is not.
 
-**The parity rule.** The Stop gate never re-implements checks: when the repo
-has `.pre-commit-config.yaml`, `stop_verify.py` runs **pre-commit itself**
-over the changed + untracked files — the same configured checks `git commit`
-will run. (`pre-commit run --files` checks the worktree as-is; commit time checks
+**The parity rule.** The gate never re-implements checks: when the repo
+has `.pre-commit-config.yaml`, it runs **pre-commit itself** over the changed +
+untracked files, commit stage and pre-push stage — the same configured checks
+`git commit` and `git push` will run. People keep the fast commit; the agent's commit
+also needs types and tests. (`pre-commit run --files` checks the worktree as-is; commit time checks
 *staged* content, so partially staged files can get a different verdict — keep
 the commit hook and CI.) Auto-fixing
 hooks (prettier, ruff `--fix`, whitespace fixers) exit non-zero *after*
 repairing the tree, so the gate runs twice and a clean second run passes. A
 hand-rolled subset (`ruff check .` alone) drifts from the config and produces
 the classic failure: agent says done, the owner's commit fails on prettier.
-Repos without pre-commit keep the single fast `VERIFY_CMD` fallback.
+A commit is judged by what it will contain: when that differs from the working tree (half
+a file staged, a file not added, unfinished work next to it), the gate checks it in a
+temporary git worktree, so nothing missing makes it look green and fixers do not touch your
+other files.
+Repos without pre-commit use `VERIFY_CMDS` in `quality_gate.py` (Ruff, format, complexipy,
+mypy, pytest; adjust to your type checker). Then only Claude Code's commits are gated, so prefer pre-commit:
+it holds for every agent and person.
+
+**What counts as weakening** (against `HEAD`): a new suppression comment, a skipped or
+removed test, a test file deleted or renamed out of pytest's reach, a `.gitignore` entry
+that hides a tracked file from Ruff, and any change to lint, type, test or hook
+configuration, including those tables in `pyproject.toml`. Moved lines do not count. The
+script does not judge direction: tightening asks too. What the other side of a merge
+brings along, and installed skills, do not count. A test that keeps its name and asserts less
+is not noticed: read changed assertions yourself. At the end of a turn the agent is
+told once to undo it; at commit the user decides. With nobody to ask (`claude -p`) the
+commit is refused. List it any time: `python3 .claude/hooks/quality_gate.py origin/main`.
 
 The exit-code contract — the part everyone gets wrong (verified against
 https://code.claude.com/docs/en/hooks, 2026-09-10):
@@ -141,12 +182,13 @@ Rules for hooks that survive contact with a team:
 - Scope PostToolUse to the single edited file and keep it sub-second — it
   runs synchronously on every matching call. Anything slower (mypy, tests)
   belongs in the Stop hook, pre-commit, or CI.
-- Stop hooks MUST honor `stop_hook_active` in the stdin JSON — the template
-  re-verifies once, then releases (exit 0) instead of blocking again — or they
-  loop; the harness force-overrides after 8 consecutive blocks, but that count
-  resets whenever the agent calls a tool, so it is not a substitute.
-- Give the Stop gate a generous explicit timeout (the template wires 300 s)
-  and pre-build hook environments at setup (`uv run pre-commit install
+- Stop hooks MUST bound themselves, or an unfixable failure loops: the template counts
+  rounds (`MAX_ROUNDS = 5`, reset when `stop_hook_active` is false), then lets go with a
+  visible message. Letting go is not letting in; the commit stays refused. The harness
+  overrides after 8 consecutive blocks, but that count resets whenever the agent calls a
+  tool, so it is not a substitute.
+- Give the Stop gate and the commit guard a generous explicit timeout (the template
+  wires 300 s, above `BUDGET` in `quality_gate.py`) and pre-build hook environments at setup (`uv run pre-commit install
   --install-hooks`): a hook that hits its timeout is **non-blocking**, so a
   cold first-run env build silently skips verification.
 - Matchers are case-sensitive: `bash` never matches `Bash`. Letters, digits,
@@ -207,7 +249,12 @@ echo '{"tool_input":{"command":"git status"}}' \
   | python3 .claude/hooks/guard_bash.py; echo "exit=$?"        # expect exit=0
 # 2. Audit passes
 python3 "${CLAUDE_SKILL_DIR}/scripts/check_guardrails.py" --root .
+# 3. Try to get bad code in: plants files over each limit, a noqa, a red finish, a commit
+python3 "${CLAUDE_SKILL_DIR}/scripts/prove_gate.py" --root .
 ```
+
+`prove_gate.py` works in a temporary copy and fires the hooks the way `settings.json` wires
+them. Every line must say `ok`; a `FAIL` is a hole.
 
 Then, in a live session: ask the agent to do a blocked action (expect a
 blocked call with the reason), edit a file with a deliberate lint error
@@ -223,10 +270,9 @@ Done means:
 
 - `AGENTS.md` (≲200 lines, repo-specific) with `CLAUDE.md` importing it.
 - `.claude/settings.json` wiring PreToolUse guard, PostToolUse single-file
-  check, and a Stop gate that runs the repo's own commit gate (pre-commit
-  over the change set) or a single fast verify command; scripts in
-  `.claude/hooks/`, executable, blocking only via exit 2 + stderr, Stop
-  guarded by `stop_hook_active`.
+  check, and a Stop gate that runs the repo's own checks including types and tests;
+  scripts in `.claude/hooks/`, blocking only via exit 2 + stderr, Stop rounds bounded.
+- `scripts/prove_gate.py` exits 0: no limit missing, no bypass open.
 - Every hook demonstrated to fire and to block (step 6 transcript).
 - `scripts/check_guardrails.py` exits 0.
 - The user told, in one sentence each: hooks are convenience, CI is the gate;
@@ -236,12 +282,15 @@ Done means:
 
 | Symptom | Cause / fix |
 | --- | --- |
+| Every shell command is refused with "can't open file" | `settings.json` is wired but the scripts are missing: copy them, or remove the entry |
 | Hook "blocks" but the action proceeds | `exit 1` without `onFailure: "block"` — by default only exit 2 blocks; everything else is logged and ignored |
 | Block reason never shown to the agent | reason printed as plain text on stdout — on exit 2 the reason is the JSON `reason` field if any, else stderr; plain stdout text is neither |
 | Warning from an exit-0 hook never appears | stderr on exit 0 goes to the debug log only — print `{"systemMessage": "..."}` on stdout |
 | Hook never fires | case-sensitive matcher (`bash`≠`Bash`), wrong settings nesting, unexpanded `$HOME`, or a `python3` that is not on PATH — all fail silently |
 | Stop hook loops forever | missing `stop_hook_active` guard; harness caps at 8 blocks but fix the guard |
 | Agent "done" but the owner's `git commit` fails (prettier reformats, whitespace fixers fire) | Stop gate re-implements a subset instead of running the repo's pre-commit — wire `stop_verify.py`'s parity path (`pre-commit run --files` over the change set) |
+| Agent silences the finding instead of fixing it | the gate shows new suppressions, raised limits and removed tests and asks before they are committed; do not approve by habit |
+| "run `git commit` as its own command" | the gate reads the files before the command starts, so a commit chained after a script would be judged too early; commit in a separate call |
 | Stop gate green, the bug still there | the agent cleared the finding, not the defect: a swallowed exception, a cast, a loosened assertion. In a [2026 study](https://arxiv.org/abs/2612.02421) plain CI accepted 85.8% of such repairs. Put a test that takes the failing path into the gate, and read `except`, `# noqa` and `# type: ignore` lines in the diff |
 | First Stop in a fresh clone hangs or times out | cold hook-env build; pre-build at setup (`pre-commit install --install-hooks`) and keep the generous timeout — a timed-out hook is non-blocking, i.e. a silent pass |
 | Agent edits files but the format hook is silent | edit made via Bash (`sed -i`, `cat >`) — `Edit\|Write` never fires; rely on the Stop-hook worktree pass |
@@ -256,17 +305,25 @@ Done means:
 
 - `scripts/check_guardrails.py` — read-only audit of settings, hooks, matchers
   and rules files; non-zero exit on defects.
-- `assets/settings.json.template` — hook wiring for the three-script setup.
+- `scripts/prove_gate.py` — tries to get bad code past the installed gate.
+- `assets/settings.json.template` — hook wiring.
 - `assets/hooks/guard_bash.py` — PreToolUse deny (lexer-based, stdlib):
   `--no-verify`/`-n`/abbreviations, `SKIP=` hook skips, `core.hooksPath`
   redirects, force-push to main in any argument order, bare pip / `python -m
-  pip` outside uv, recursive force-delete of broad paths.
-- `assets/hooks/lint_edited_file.py` — PostToolUse single-file `ruff check` +
-  `format --check` via the project's own ruff (`uv run`); reports, never rewrites.
-- `assets/hooks/stop_verify.py` — Stop gate with the `stop_hook_active` guard,
-  runs in the session's worktree (else `$CLAUDE_PROJECT_DIR`): the repo's pre-commit over changed + untracked
-  files (twice, so auto-fix hooks converge; `uv run` fallback), or one
-  `VERIFY_CMD` list in repos without pre-commit; releases via `systemMessage`.
+  pip` outside uv, recursive force-delete of broad paths. On `git commit`: runs the gate,
+  asks the user when it was weakened.
+- `assets/hooks/lint_edited_file.py` — PostToolUse single-file `ruff check`,
+  `format --check` and complexipy via the project's own versions (`uv run`); reports,
+  never rewrites.
+- `assets/hooks/quality_gate.py` — the checks: pre-commit over changed + untracked files
+  (twice, so auto-fix hooks converge), both stages, or `VERIFY_CMDS`. Judges the session's worktree. Remembers the last content that
+  passed in `.git/agent-gate.json`.
+- `assets/hooks/gate_changes.py` — what a change takes away from the gate.
+- `assets/hooks/size_limits.py` — 60 lines per function, 500 per file, for code that is new
+  or grew; on edit and in the gate.
+- `assets/hooks/shell_commands.py` — the command lexer behind the guard.
+- `assets/hooks/stop_verify.py` — the Stop gate: bounded fix rounds, then a visible
+  `systemMessage`.
 - `assets/AGENTS.md.template` — starting rules file.
 - `references/hooks-reference.md` — full hook mechanics + known issues.
 - `references/layer-assignment.md` — which check runs at which layer.

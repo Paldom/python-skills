@@ -237,6 +237,19 @@ def check_settings_file(path: Path, root: Path) -> None:
                         )
 
 
+def imported_scripts(script: Path) -> list[Path]:
+    """Modules next to a hook script that it imports, directly or through another one."""
+    found, queue = [], [script]
+    while queue:
+        text = queue.pop().read_text(encoding="utf-8", errors="replace")
+        for name in re.findall(r"^\s*(?:import|from) (\w+)", text, re.M):
+            path = script.with_name(f"{name}.py")
+            if path.is_file() and path not in found:
+                found.append(path)
+                queue.append(path)
+    return found
+
+
 def check_hook_script(script: Path, event: str, root: Path, fails_closed: bool) -> None:
     try:
         text = script.read_text(encoding="utf-8", errors="replace")
@@ -246,7 +259,8 @@ def check_hook_script(script: Path, event: str, root: Path, fails_closed: bool) 
     for lineno, line in enumerate(text.splitlines(), 1):
         if fails_closed:
             break
-        if re.search(r"\b(exit 1\b|return 1\b|sys\.exit\(1\))", line) and re.search(
+        code = line.split("#", 1)[0]
+        if re.search(r"\b(exit 1\b|return 1\b|sys\.exit\(1\))", code) and re.search(
             r"block|deny|fail|refus", text, re.I
         ):
             report(
@@ -264,7 +278,7 @@ def check_hook_script(script: Path, event: str, root: Path, fails_closed: bool) 
     if (
         event == "Stop"
         and (root / ".pre-commit-config.yaml").is_file()
-        and "pre-commit" not in text
+        and "pre-commit" not in text + "".join(p.read_text() for p in imported_scripts(script))
     ):
         report(
             "WARN",
@@ -289,6 +303,25 @@ def check_hook_script(script: Path, event: str, root: Path, fails_closed: bool) 
             "PostToolUse hook rewrites the file (ruff --fix / format) — the agent's next edit hits "
             "the stale-file check; report here, auto-fix at pre-commit or in the Stop gate",
         )
+
+
+def check_gate_content(root: Path, gate: Path) -> None:
+    """The installed gate is only as good as what it runs: tests, types, complexity."""
+    if not gate.is_file():
+        return
+    config = root / ".pre-commit-config.yaml"
+    source = config if config.is_file() else gate
+    text = re.sub(r"(?m)#.*$", "", source.read_text(encoding="utf-8", errors="replace"))
+    if source == gate:
+        listed = re.search(r"VERIFY_CMDS = \[.*?^\]", text, re.S | re.M)
+        text = listed.group(0) if listed else ""
+    for what, pattern in (
+        ("tests", r"\bpytest\b|\bunittest\b|\btox\b|\bnox\b"),
+        ("a type checker", r"\bmypy\b|pyright|\bty\b|pyrefly"),
+        ("cognitive complexity", r"complexipy"),
+    ):
+        if not re.search(pattern, text):
+            report("WARN", str(source), f"the quality gate does not run {what}")
 
 
 def main() -> int:
@@ -323,6 +356,10 @@ def main() -> int:
         for f in (proj, local):
             if f.is_file():
                 wired += f.read_text(errors="replace")
+        # A module that a wired script imports is in use too (quality_gate.py).
+        for script in hooks_dir.glob("*.py"):
+            if script.name in wired:
+                wired += " ".join(p.name for p in imported_scripts(script))
         for script in sorted(hooks_dir.iterdir()):
             if script.is_file() and script.name not in wired:
                 report(
@@ -330,6 +367,8 @@ def main() -> int:
                     str(script),
                     "hook script present but not referenced by any settings file — dead code or missing wiring",
                 )
+
+    check_gate_content(root, hooks_dir / "quality_gate.py")
 
     # rules files
     agents = root / "AGENTS.md"
