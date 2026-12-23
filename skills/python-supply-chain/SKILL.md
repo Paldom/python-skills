@@ -110,8 +110,9 @@ Key decisions, with detail in [references/dependabot.md](references/dependabot.m
 Audit the *project's* pinned set, exported from the lockfile:
 
 ```bash
-uv export --format requirements-txt --no-emit-project -o /tmp/audit-req.txt
-uvx --from pip-audit==2.10.1 pip-audit -r /tmp/audit-req.txt --no-deps
+req="$(mktemp)"
+uv export --locked --format requirements-txt --no-emit-project -o "$req"
+uvx --from pip-audit==2.10.1 pip-audit -r "$req" --no-deps
 ```
 
 (`==2.10.1` is an example pin — check PyPI for the current release and pin that.
@@ -125,9 +126,9 @@ skill exists to prevent.) Plain-pip fallback, run inside the project environment
 - Report findings with the fix version per package; do not blind-upgrade everything,
   and avoid `pip-audit --fix` in automation (it mutates the environment, not the
   lockfile).
-- Alternatives: `osv-scanner` (Go binary) reads `uv.lock` directly; `uv audit`
-  (preview since June 2026, OSV-backed, lockfile-aware) is the zero-install option
-  once it stabilizes — pin the uv version you verified it with.
+- Alternatives: `osv-scanner` (Go binary) reads `uv.lock` directly; `uv audit --locked`
+  (OSV-backed, lockfile-aware, no export step) is the zero-install option but still
+  experimental in uv 0.14 — pin the uv version you verified it with.
 - Recurrence: Dependabot security updates cover the alerting side; add a scheduled
   scan workflow only if the user wants audit output in CI (workflow shape in
   [references/scanning-and-provenance.md](references/scanning-and-provenance.md)).
@@ -222,12 +223,14 @@ Two SBOM paths — pick per audience:
 gh api "repos/{owner}/{repo}/dependency-graph/sbom" --jq .sbom > sbom.spdx.json
 
 # Build-time CycloneDX from the lockfile (ship next to the wheel):
-uv export --locked --no-default-groups --format requirements-txt --no-emit-project -o /tmp/sbom-req.txt
-uvx --from cyclonedx-bom==9.0.2 cyclonedx-py requirements /tmp/sbom-req.txt -o sbom.cdx.json
+req="$(mktemp)"
+uv export --locked --no-default-groups --format requirements-txt --no-emit-project -o "$req"
+uvx --from cyclonedx-bom==9.0.2 cyclonedx-py requirements "$req" -o sbom.cdx.json
 ```
 
-For releases, attest the built artifacts with `actions/attest-build-provenance`
-(and `actions/attest-sbom` for the SBOM) inside the release workflow — snippet and
+For releases, attest the built artifacts with `actions/attest` (build provenance by
+default, the SBOM with `sbom-path`; the older `actions/attest-sbom` is deprecated and
+`attest-build-provenance` only wraps it) inside the release workflow — snippet and
 required permissions in the reference. The publish workflow itself, and PyPI-side
 attestations via trusted publishing, belong to the python-release skill. Tell the
 user the honest limit: an attestation proves *where and how* an artifact was built,
@@ -259,23 +262,26 @@ territory).
 
 - **`uvx pip-audit` without `-r` audits the wrong environment** (the tool's own
   ephemeral venv) and happily reports zero findings.
-- **Dependabot cooldown can wedge frequently-released dependencies**: the filter has
+- **Dependabot cooldown can wedge frequently-released dependencies**: the filter
   evaluated only the latest release, so a dep that ships weekly may never propose an
-  update (dependabot-core #14234/#14579; partially fixed — verify current behavior).
-  Symptom: a dependency silently months stale despite Dependabot running green.
+  update (dependabot-core #14234/#14579; fixed for github-actions in April 2026, not
+  confirmed for pip/uv). Symptom: a dependency silently months stale despite Dependabot
+  running green.
 - **Cooldown at the package-manager level blocks security fixes**; Dependabot's
   cooldown does not (advisory updates bypass it). Don't replace one with the other.
-- **Cooldown is not proven for transitive dependencies** (confirmed gap for npm in
-  dependabot-core #14683; unverified for pip/uv) — the lockfile audit in step 4 is
+- **Cooldown is not proven for transitive dependencies** (npm had the gap until
+  dependabot-core #15485 in August 2026; unverified for pip/uv) — the lockfile audit in step 4 is
   the control that actually covers transitives.
 - **Bot-authored PRs carry unearned trust**: attackers mimic Dependabot branding,
   and auto-merge-on-green shipped malware in the axios incident. Review like any PR.
 - **Dependabot does not alert on SHA-pinned actions** (only semver tags) — a known
   gap between this skill's alerting and python-ci's pinning policy; the dependabot
-  `github-actions` entry still proposes pin bumps, so keep it.
+  `github-actions` entry still proposes pin bumps, so keep it. GitHub's workflow
+  lockfile (python-ci) avoids the choice: version tags in the YAML, commits in the lock.
 - **gitleaks-action requires a license key for organization repos**
   (`GITLEAKS_LICENSE` secret; free for personal accounts) — a silent-failure setup
-  step people miss.
+  step people miss. Use v3: v2 runs on Node 20, which GitHub's runners dropped in
+  September 2026.
 - **CODEOWNERS is last-match-wins** — a trailing `*` rule overrides every protection
   above it. Put the catch-all first, specific security paths after.
 - **Push protection is a subset filter, not a guarantee** — keep the CI backstop.

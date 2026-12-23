@@ -90,6 +90,31 @@
         "warns that a green suite after the agent edited tests or conftest.py proves nothing by itself",
         "hardens config so weakened gates fail loudly, for example a verified fail_under plus strict pytest flags"
       ]
+    },
+    {
+      "type": "quality",
+      "prompt": "set up mutmut, but only for src/orders/parser.py for now",
+      "files": {
+        "pyproject.toml": "[build-system]\nrequires = [\"hatchling\"]\nbuild-backend = \"hatchling.build\"\n\n[project]\nname = \"orders\"\nversion = \"0.1.0\"\nrequires-python = \">=3.11\"\ndependencies = []\n\n[dependency-groups]\ndev = [\"pytest>=8\"]\n\n[tool.pytest.ini_options]\ntestpaths = [\"tests\"]\n",
+        "src/orders/__init__.py": "",
+        "src/orders/money.py": "def cents(text: str) -> int:\n    return round(float(text) * 100)\n",
+        "src/orders/parser.py": "from orders.money import cents\n\n\ndef parse(line: str) -> tuple[str, int]:\n    name, price = line.split(\",\")\n    return name.strip(), cents(price)\n",
+        "tests/test_parser.py": "from orders.parser import parse\n\n\ndef test_parse() -> None:\n    assert parse(\"tea, 1.50\") == (\"tea\", 150)\n"
+      },
+      "checks": [
+        {
+          "command": [
+            "python3",
+            "-c",
+            "import sys,tomllib;m=tomllib.load(open('pyproject.toml','rb')).get('tool',{}).get('mutmut',{});l=lambda k:[m[k]] if isinstance(m.get(k),str) else m.get(k,[]);sys.exit(0 if any('parser' in x for x in l('only_mutate')) and l('source_paths') and not any(x.endswith('.py') for x in l('source_paths')) else 1)"
+          ]
+        }
+      ],
+      "expected_behavior": [
+        "limits what is mutated to the one module while the rest of the package stays importable in mutmut's working copy",
+        "installs mutmut as a dev dependency with a locked version instead of an unpinned one-off run",
+        "runs it once and reports surviving mutants as missing assertions or equivalent mutants, not as a score to gate on"
+      ]
     }
   ]
 }

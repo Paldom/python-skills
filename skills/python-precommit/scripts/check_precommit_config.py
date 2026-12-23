@@ -17,7 +17,7 @@ Checks
     W103  mirrors-mypy hook without additional_dependencies (isolated env
           lacks project deps; false import errors or silently missing stubs)
     W104  prettier hook without types/types_or scoping (may collide with ruff)
-    W105  hook uses a stage that default_install_hook_types does not install
+    W105  hook (or default_stages) uses a stage that default_install_hook_types does not install
     W106  legacy stage name (commit/push) - renamed pre-commit/pre-push in v3.2
   notes (never affect exit):
     N201  tag-pinned revs (info: `pre-commit autoupdate --freeze` pins to SHAs)
@@ -88,12 +88,11 @@ class Repo:
     hooks: list[Hook] = field(default_factory=list)
 
 
-def parse_config(lines: list[str]) -> tuple[list[Repo], list[str] | None]:
-    """Return (repos, default_install_hook_types or None)."""
+def parse_config(lines: list[str]) -> tuple[list[Repo], dict[str, tuple[list[str], int]]]:
+    """Return (repos, the top-level stage lists that are set, each with its line)."""
     repos: list[Repo] = []
-    diht: list[str] | None = None
-    diht_block: list[str] = []
-    diht_pending = False
+    lists: dict[str, tuple[list[str], int]] = {}
+    list_pending: str | None = None  # top-level key awaiting block-list items
     repo: Repo | None = None
     hook: Hook | None = None
     pending_key: str | None = None  # hook key awaiting block-list items
@@ -105,26 +104,19 @@ def parse_config(lines: list[str]) -> tuple[list[Repo], list[str] | None]:
         text = raw.strip()
 
         if indent == 0:
-            diht_pending = False
-            m = re.match(r"^default_install_hook_types:\s*(.*)$", text)
+            m = re.match(r"^(default_install_hook_types|default_stages):\s*(.*)$", text)
             if m:
-                value = m.group(1).strip()
-                if value.startswith("["):
-                    diht = parse_list(value, [])
-                else:
-                    diht_pending = True  # block list follows
-                    diht = []
+                lists[m.group(1)] = (parse_list(m.group(2), []), n)
+                list_pending = None if m.group(2).startswith("[") else m.group(1)
                 continue
             if not text.startswith("- "):
-                pending_key = None
+                list_pending = pending_key = None
                 continue
 
-        if diht_pending and text.startswith("- "):
-            diht_block.append(text[2:])
-            if diht is not None:
-                diht = parse_list("", diht_block)
+        if list_pending and text.startswith("- "):
+            lists[list_pending][0].append(clean(text[2:]))
             continue
-        diht_pending = False
+        list_pending = None
 
         m = re.match(r"^-\s+repo:\s*(.+)$", text)
         if m:
@@ -159,7 +151,7 @@ def parse_config(lines: list[str]) -> tuple[list[Repo], list[str] | None]:
                 hook.keys[pending_key][1].append(text[2:])
                 continue
         pending_key = None
-    return repos, diht
+    return repos, lists
 
 
 def main() -> int:
@@ -176,11 +168,11 @@ def main() -> int:
     path = Path(args.path)
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         print(f"ERROR {path}: cannot read config: {exc}", file=sys.stderr)
         return 2
 
-    repos, diht = parse_config(lines)
+    repos, lists = parse_config(lines)
     if not repos:
         print(
             f"ERROR {path}:1: E000 no `- repo:` entries found — not a pre-commit config?",
@@ -192,7 +184,24 @@ def main() -> int:
     warnings: list[str] = []
     notes: list[str] = []
     tag_pinned = 0
-    installed = set(diht) if diht is not None else set(DEFAULT_INSTALLED)
+    types_set = "default_install_hook_types" in lists
+    installed = set(lists["default_install_hook_types"][0]) if types_set else DEFAULT_INSTALLED
+    missing = (
+        "default_install_hook_types omits it"
+        if types_set
+        else "there is no default_install_hook_types"
+    )
+
+    # Hooks without `stages` of their own (in the config or their manifest) follow this list.
+    default_stages, at = lists.get("default_stages", ([], 0))
+    for stage in default_stages:
+        stage = LEGACY_STAGES.get(stage, stage)
+        if stage != "manual" and stage not in installed:
+            warnings.append(
+                f"{path}:{at}: W105 default_stages names {stage!r} but {missing} — plain "
+                "`pre-commit install` will never install it, so hooks without their own "
+                "`stages` do not run there"
+            )
 
     for repo in repos:
         local = repo.url in ("local", "meta")
@@ -288,8 +297,7 @@ def main() -> int:
                 ):
                     warnings.append(
                         f"{path}:{hook.keys['stages'][2]}: W105 hook "
-                        f"{hid!r} uses stage {stage!r} but "
-                        f"{'default_install_hook_types omits it' if diht is not None else 'there is no default_install_hook_types'}"
+                        f"{hid!r} uses stage {stage!r} but {missing}"
                         " — plain `pre-commit install` will never install it and "
                         "the hook silently won't run"
                     )

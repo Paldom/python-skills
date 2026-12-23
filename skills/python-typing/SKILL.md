@@ -32,8 +32,9 @@ the built wheel. Also covers fixing the errors the checker then reports.
   consumers) vs application.
 - Lowest supported Python from `requires-python` — the checker must target it,
   not the interpreter you happen to run.
-- Framework deps that need checker *plugins*: `grep -E "django|sqlalchemy|pydantic" pyproject.toml`.
-  Plugins exist for mypy only; this can decide the whole checker choice.
+- Framework deps that a checker must understand: `grep -E "django|sqlalchemy|pydantic" pyproject.toml`.
+  mypy does it with plugins, ty and Pyrefly with built-in support, pyright not at all;
+  this can decide the whole checker choice.
 - Existing config (`[tool.mypy]`, `[tool.pyright]`, `mypy.ini`,
   `pyrightconfig.json`) — extend it, don't silently replace it.
 - New project vs legacy codebase (rough annotation coverage) — decides
@@ -48,10 +49,10 @@ numbers are single-source and partly refuted. Decision rules that hold up:
 
 | Situation | Pick |
 | --- | --- |
-| Django (django-stubs) or Pydantic plugin-dependent stack | mypy + the framework's plugin (SQLAlchemy 2.x is natively typed — its mypy plugin is deprecated and stopped at mypy 1.10) |
+| Django (django-stubs) or Pydantic stack | mypy + the framework's plugin is the mature gate. ty (since 1.0, 2026-12) and Pyrefly have both frameworks built in, with gaps in Django relations and queries — trial them on the repo before switching (SQLAlchemy 2.x is natively typed; its mypy plugin is deprecated and stopped at mypy 1.10) |
 | New project, no plugin needs, VS Code team | pyright (`standard`, then `strict`) |
 | Non-VS-Code editors (Neovim, Helix, Cursor) | ty or Pyrefly, whose language servers are open; basedpyright only where it is already in use (maintenance mode since 2026-11) |
-| uv/Ruff shop, no plugin-dependent stack | ty (1.x) is usable as the CI gate — pin it exactly and expect diagnostics to move between minors; keep mypy where Django/Pydantic plugins are load-bearing |
+| uv/Ruff shop | ty (1.x) is usable as the CI gate — pin it exactly and expect diagnostics to move between minors; keep mypy where the Django plugin is load-bearing |
 | Multi-million-LOC monorepo | evaluate Pyrefly |
 
 Commit to **one primary checker as the CI gate**. Using pyright in the editor
@@ -70,6 +71,10 @@ uv add --dev "mypy==2.5.0"         # or: "pyright==1.1.414" (PyPI wrapper; downl
 uv run mypy src                     # add `tests` once it has files; or: uv run pyright
 ```
 
+Django: `uv add --dev "django-stubs[compatible-mypy]"` and pin the mypy it resolves to;
+the extra caps mypy (6.1.3 allows only versions below 2.5), and a newer one can break the
+plugin.
+
 Without uv (once, for reference): `python -m pip install "mypy==2.5.0"` then
 `python -m mypy src`. For a ty pilot without touching deps:
 `uvx --from "ty==1.5.0" ty check src` (again, substitute the current pin; ty is past 1.0, and `--error-on-warning` makes warnings fail the run).
@@ -82,7 +87,7 @@ all (gotcha 1):
 
 ```toml
 [tool.mypy]
-python_version = "3.10"          # lowest supported, from requires-python
+python_version = "3.11"          # lowest supported, from requires-python
 strict = true
 warn_unused_ignores = true
 # plugins = ["pydantic.mypy"]    # only if pydantic is a dependency
@@ -99,7 +104,7 @@ pyright / basedpyright (use `[tool.basedpyright]` for the fork):
 include = ["src", "tests"]
 exclude = ["**/legacy"]                # added on top of pyright's defaults (node_modules, __pycache__, .*)
 typeCheckingMode = "standard"          # "strict" for new projects
-pythonVersion = "3.10"
+pythonVersion = "3.11"
 ```
 
 ty reads `[tool.ty]` in `pyproject.toml` (or `ty.toml`); config surface is
@@ -145,7 +150,7 @@ never trust the source tree — verify the artifact:
 
 ```bash
 uv build
-python3 "${CLAUDE_SKILL_DIR}/scripts/check_py_typed.py" --package <pkg>
+python3 "${CLAUDE_SKILL_DIR}/scripts/check_py_typed.py" --package <pkg>   # dotted in a namespace: acme.tool
 ```
 
 The script exits non-zero if `py.typed` is missing from the source package,
@@ -214,20 +219,21 @@ Done means all of these hold:
 6. **Strict is not portable.** mypy strict, pyright strict, basedpyright's
    "recommended" preset, and ty/Pyrefly rules are all different contracts —
    zero errors on one implies nothing about the others.
-7. **Pydantic friction.** Checkers can't see through `before`/`wrap`
-   validators, so constructors called with pre-validation input types raise
-   false positives. Options with trade-offs: mypy + `pydantic.mypy` plugin,
-   rule-scoped ignores on model modules, or (bleeding-edge) Pyrefly's
-   experimental Pydantic integration. Separately — a statically clean model is
+7. **Pydantic friction.** pyright, and mypy without the plugin, can't see through
+   coercion and `before`/`wrap` validators, so constructors called with pre-validation
+   input types raise false positives. Options with trade-offs: mypy + `pydantic.mypy`
+   (quiet because it types constructor arguments as `Any`; `init_typed = true` checks
+   them and brings the false positives back), ty or Pyrefly (both accept coerced and
+   pre-validated input; ty does not know alias choices), or rule-scoped ignores on
+   model modules. Separately — a statically clean model is
    not runtime-safe: Pydantic coerces by default (`"30"` becomes `30`) unless
    its own strict mode is enabled.
-8. **ty/Pyrefly maturity.** No plugin system (Django/SQLAlchemy/Pydantic
-   plugin stacks can't migrate), young-1.x churn, and migrating off pyright
-   can *lose* diagnostics it used to catch. ty's "gradual guarantee" (removing
-   or loosening an annotation never introduces new errors — adding precision
-   may surface real ones) makes it a pleasant incremental adoption path. ty 1.x can be the
-   CI gate for a package with no plugin needs; smoke-test the public API with mypy and
-   pyright too if downstream users run those.
+8. **ty/Pyrefly maturity.** No plugin system: beyond the built-in Pydantic, Django and
+   attrs support, a stack that needs a mypy plugin can't migrate. Young-1.x churn, and
+   migrating off pyright can *lose* diagnostics it used to catch. ty's "gradual
+   guarantee" (removing or loosening an annotation never introduces new errors — adding
+   precision may surface real ones) makes it a pleasant incremental adoption path.
+   Smoke-test the public API with mypy and pyright too if downstream users run those.
 9. **pyright `exclude` is additive.** Custom entries are added on top of the
    defaults (`**/node_modules`, `**/__pycache__`, `**/.*`), and the defaults take
    precedence — so you cannot un-exclude a dot-directory by listing it in

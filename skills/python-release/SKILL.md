@@ -152,6 +152,8 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - run: uv sync --locked # fails loudly if uv.lock desynced from pyproject.toml
       - run: uv run pytest
@@ -163,7 +165,12 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Tag and package version must agree # static versions; drop it for tag-derived ones
+        if: github.ref_type == 'tag'
+        run: test "v$(uv version --short)" = "$GITHUB_REF_NAME"
       - run: uv build
       - run: uvx --from twine==7.0.0 twine check --strict dist/*
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -183,8 +190,6 @@ jobs:
           name: dist
           path: dist/
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
-        with:
-          skip-existing: true # re-runs after partial failure become idempotent
 ```
 
 Notes on this shape:
@@ -193,6 +198,10 @@ Notes on this shape:
   under trusted publishing — no extra flags. `uv publish` also auto-detects the
   OIDC token but does **not** generate attestations (it only uploads ones you
   created separately) — if provenance matters, use the PyPA action.
+- No `skip-existing` for PyPI. It turns "this version is already published with other
+  files" into a green run that shipped nothing. A half-finished upload needs no flag: use
+  *Re-run failed jobs*, which uploads the same `dist` artifact again, and PyPI accepts
+  files it already has byte for byte.
 - Every action is pinned to a full commit SHA with the tag in a comment.
   Mutable tags get hijacked (tj-actions, March 2025) — and the publish workflow
   is the highest-value target in the repo. Refresh a pin with:
@@ -208,6 +217,11 @@ permissions, environment, SHA pinning, and leftover token secrets.
 
 ### 7. Cut a release (the repeatable manual flow)
 
+**The push is the point of no return.** The tag starts the publish workflow, and PyPI
+never lets a version number be used twice, not even after deleting the release. Prepare
+everything up to the tag, show the user the version, the changelog section and
+`git show --stat`, and push only after a yes to exactly that.
+
 ```bash
 uv version --bump minor          # rewrites pyproject.toml AND refreshes uv.lock
 VERSION="$(uv version --short)"
@@ -217,6 +231,7 @@ VERSION="$(uv version --short)"
 git add pyproject.toml uv.lock CHANGELOG.md
 git commit -m "chore(release): v${VERSION}"
 git tag -a "v${VERSION}" -m "v${VERSION}"
+# stop here: show it, get the yes
 git push origin main "v${VERSION}"
 ```
 
@@ -292,8 +307,8 @@ trusted-publisher entry) before production — recipe in
   (semantic-release issue #3065). Disable tag signing in CI.
 - **Partial failure leaves a dead tag.** semantic-release/PSR tag and create
   the GitHub Release before uploading and do not roll back if the upload fails.
-  `skip-existing: true` makes re-runs idempotent; if atomicity matters, order
-  the pipeline compute-version → publish → tag last.
+  Re-run the failed publish job (step 6) instead of cutting a new version; if atomicity
+  matters, order the pipeline compute-version → publish → tag last.
 - **Silent non-bumps under commit-driven automation.** Non-conforming commit
   messages simply produce no release (semantic-release issue #3642, closed
   not-planned). For 0.x packages, set PSR's `allow_zero_version = true`; the JS
@@ -301,10 +316,10 @@ trusted-publisher entry) before production — recipe in
 - **`uv version --bump` side effects.** It syncs the environment as a side
   effect and cannot update files beyond `pyproject.toml` (uv issues #15286,
   #13827) — another reason to drop hand-written `__version__` attributes.
-- **Multi-index `uv publish` footguns.** `uv publish` cannot find an index
-  configured with `explicit = true` (uv issue #9919); the index `url` (used by
-  `--check-url` to detect already-uploaded files) is distinct from
-  `publish_url`. Also, uv ≥ 0.11.22 uploads wheels before sdists — don't
+- **Multi-index `uv publish` footguns.** `uv publish --index <name>` reads
+  `pyproject.toml`, so the publish job needs a checkout; the index `url` (used by
+  `--check-url` to detect already-uploaded files) is distinct from its
+  `publish-url`. Also, uv ≥ 0.11.22 uploads wheels before sdists — don't
   assume sdist-first ordering.
 - **Branch protection blocks the release bot's bump commit.** Give a dedicated
   GitHub App a targeted ruleset bypass; do not hand the bot admin rights, and

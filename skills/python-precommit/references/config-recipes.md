@@ -161,8 +161,9 @@ update cadence — not free, state the trade-off.
   - repo: https://github.com/ComPWA/taplo-pre-commit
     rev: v0.9.3
     hooks:
-      - id: taplo-format      # formats TOML; taplo also validates against schemas
+      - id: taplo-format      # formats TOML
       - id: taplo-lint
+        args: ["--no-schema"]   # the default catalog no longer loads in taplo 0.9.3
 
   - repo: https://github.com/adrienverge/yamllint
     rev: v1.38.0
@@ -187,18 +188,17 @@ Notes and caveats:
   (and with Prettier) on list indentation and multiline strings. Many teams
   run yamllint only, or reluctantly keep Prettier for YAML because its output
   is predictable.
-- **yamllint + Prettier together**: yamllint's defaults (e.g. two spaces
-  before inline comments) reject Prettier's output. If running both, reconcile
-  explicitly, e.g. `.yamllint.yaml`:
+- **yamllint needs a config of its own**: with `--strict`, its defaults fail every
+  GitHub workflow (no `---`, the `on:` key, long expressions) and Prettier's comment
+  spacing. Start from this `.yamllint.yaml`:
 
 ```yaml
 extends: default
 rules:
-  line-length: {max: 120}
+  document-start: disable
+  line-length: disable                     # workflow expressions run long
   comments: {min-spaces-from-content: 1}   # accept Prettier's style
-  truthy:
-    ignore: |
-      .github/workflows/*.yml              # `on:` keyword false positive
+  truthy: {check-keys: false}              # `on:` in a workflow is a key
 ```
 
 - **JSON** is low-stakes: Prettier, or `pre-commit-hooks`' `pretty-format-json`,

@@ -112,7 +112,7 @@ version = "0.1.0"
 description = "One line, benefit first."
 readme = "README.md"
 license = "MIT"                      # SPDX expression (PEP 639; needs a current backend)
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 authors = [{ name = "Your Name", email = "you@example.com" }]
 dependencies = ["httpx>=0.27"]
 classifiers = ["Programming Language :: Python :: 3"]
@@ -156,16 +156,20 @@ Migrations:
   and only then delete `setup.py`, `setup.cfg`, and `MANIFEST.in` (steps 6–8
   verify the result). Exception: setuptools with C extensions still needs a
   `setup.py` for `ext_modules` — keep only that part.
-- **From Poetry** — run `uvx 'migrate-to-uv==0.12.0'` (pin the version: unpinned
+- **From Poetry** — run `uvx 'migrate-to-uv==0.12.0' --keep-current-build-backend`
+  (without the flag it also switches `[build-system]` to `uv_build`; pin the version: unpinned
   `uvx` executes whatever was published to PyPI most recently, which is both
   irreproducible and a supply-chain hole; bump pins deliberately). It maps
   `[tool.poetry.*]` to PEP 621 and `poetry.lock` to `uv.lock`. Switch
   `[build-system]` away from `poetry-core` **last**, after `uv lock && uv sync`
   resolve cleanly — flipping the backend first is the classic way to debug two
   migrations at once.
-- **From requirements.txt** — `uv add -r requirements.txt` (plus
-  `-c constraints.txt` if present), then delete the file. If downstream tooling
-  still needs one, generate it with `uv export`.
+- **From requirements.txt** — hand-written list: `uv add -r requirements.txt` (plus
+  `-c constraints.txt` if present). Compiled by pip-tools or frozen (every line `==`):
+  `uv add -r requirements.in -c requirements.txt` — adding the compiled file would
+  publish every transitive package as an exact `==` requirement of the library. No
+  `requirements.in` left? Add only what the code imports. Then delete the files; if
+  downstream tooling still needs one, generate it with `uv export`.
 
 ### 6. Validate the metadata
 
@@ -200,8 +204,9 @@ python3 "${CLAUDE_SKILL_DIR}/scripts/check_wheel.py" --project-root /path/to/pro
 
 It is read-only and exits non-zero with `ERROR` lines if: the wheel lacks
 `METADATA`/`WHEEL`/`RECORD`; any `py.typed` present in the source tree is
-missing from the wheel; `tests/`, `docs/`, or similar directories leaked into
-the wheel; or the sdist lacks `pyproject.toml`. Manual equivalents:
+missing from the wheel (workspace members and hidden directories are left out);
+`tests/`, `docs/`, or similar directories leaked into the wheel; or the sdist lacks
+`pyproject.toml`. Manual equivalents:
 `unzip -l dist/*.whl` and `tar -tzf dist/*.tar.gz`.
 
 Then smoke-test the wheel itself (not the source tree):
@@ -225,18 +230,18 @@ uv run --isolated --no-project --with dist/my_package-0.1.0-py3-none-any.whl \
 
 ## Failure modes & gotchas
 
-- **`py.typed` in the repo, missing from the wheel.** No backend can be assumed
-  to ship arbitrary non-`.py` files: setuptools needs
-  `[tool.setuptools.package-data]`, hatchling ships files inside the package dir
-  only if the wheel target points at it, uv_build includes files under the
-  module root. Consumers of a wheel without the marker silently get `Any` for
+- **`py.typed` or a data file in the repo, missing from the wheel.** No backend can be
+  assumed to ship arbitrary non-`.py` files: setuptools adds `py.typed` and `.pyi` by
+  itself since 69.0 but no other data file without `[tool.setuptools.package-data]`,
+  hatchling ships files inside the package dir only if the wheel target points at it,
+  uv_build includes files under the module root. Consumers of a wheel without the marker silently get `Any` for
   your whole API — verify the artifact, not the source tree. Per-backend
   snippets in [references/build-backends.md](references/build-backends.md).
 - **uv_build "module not found" / metadata validation failure.** By default it
-  expects one module named after the normalized project name at `src/<module>/`
-  or `./<module>/`. Declare a different name, several modules, or a namespace
-  package with `[tool.uv.build-backend]` `module-name = [...]` / `module-root` /
-  `namespace` (an explicit list is recommended over `namespace = true`, which
+  expects one module named after the normalized project name at `src/<module>/`.
+  Declare a flat layout (`module-root = ""`), a different name, several modules, or a
+  namespace package in `[tool.uv.build-backend]` with `module-name = [...]` /
+  `module-root` / `namespace` (an explicit list is recommended over `namespace = true`, which
   disables the safety checks).
 - **Build breaks after a uv release.** Unbounded `requires = ["uv_build"]` —
   restore the `>=X,<X+1` bound (step 2).

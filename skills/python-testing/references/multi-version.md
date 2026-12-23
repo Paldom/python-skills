@@ -23,7 +23,7 @@ fashion.
 | Many *dependency* versions (not Python versions) | CI-side dynamic matrix | see "Where CI takes over" below |
 
 Interpreter availability is what used to make tox/nox painful: each Python in
-the envlist had to pre-exist on the machine. `uv python install 3.11 3.12 3.13 3.14`
+the envlist had to pre-exist on the machine. `uv python install 3.11 3.12 3.13 3.14 3.15`
 (or uv's on-demand download inside `uv run -p`) removes that class of failure
 entirely.
 
@@ -33,13 +33,15 @@ For a package with straightforward dependencies, a loop replaces the whole
 runner layer:
 
 ```bash
-for v in 3.11 3.12 3.13 3.14; do
-  uv run -p "$v" --with pytest --with pytest-cov pytest || exit 1
+for v in 3.11 3.12 3.13 3.14 3.15; do
+  uv run --isolated -p "$v" --with pytest --with pytest-cov pytest || exit 1
 done
 ```
 
 - `|| exit 1` matters — without it the loop reports only the last version's
   status.
+- `--isolated` builds a throwaway environment per version. Without it `uv run -p`
+  rebuilds the project's `.venv` each time and leaves it on the last version.
 - Wrap it in a task runner (a `just` recipe or Makefile target) so the matrix
   is one memorable command and the version list lives in one place.
 - The loop tests against the *resolved project environment* per version; if a
@@ -54,8 +56,7 @@ done
 ```ini
 # tox.ini
 [tox]
-envlist = py310, py311, py312, py313
-isolated_build = true
+env_list = py311, py312, py313, py314, py315
 
 [testenv]
 deps =
@@ -65,6 +66,8 @@ commands =
     pytest {posargs}
 ```
 
+- tox 4 always builds the package and installs the wheel into each environment; the old
+  `isolated_build` key does nothing any more.
 - `{posargs}` passes through anything after `--` (`tox -- -k parser -x`), so
   the matrix entry point still supports single-test loops.
 - Keep dependency versions out of `[testenv] deps` where possible; prefer
@@ -82,7 +85,7 @@ import nox
 
 nox.options.default_venv_backend = "uv"
 
-@nox.session(python=["3.11", "3.12", "3.13", "3.14"])
+@nox.session(python=["3.11", "3.12", "3.13", "3.14", "3.15"])
 def tests(session):
     session.install(".", "pytest", "pytest-cov")
     session.run("pytest", *session.posargs)
@@ -90,11 +93,11 @@ def tests(session):
 
 - Sessions are plain Python — conditionals, version-specific deps, and dynamic
   parametrization need no plugin system.
-- **Footgun:** a repo-root `.python-version` file can silently pin every nox
-  session to the locally selected interpreter, so the "matrix" runs one version
-  N times (https://github.com/wntrblm/nox/issues/1038). If the repo carries a
-  `.python-version`, verify each session's `python --version` output the first
-  time the matrix runs.
+- **Footgun before nox 2026.04.10:** with a repo-root `.python-version`, a session that
+  calls `uv sync` or `uv run` is silently rebuilt on that version, so the "matrix" runs
+  one version N times (https://github.com/wntrblm/nox/issues/1038). Newer nox pins uv
+  to the session's interpreter; on an older one, check `python --version` in each
+  session.
 
 ## uv-backed acceleration
 
@@ -115,29 +118,43 @@ than a runner migration.
 
 The rule from SKILL.md step 7, in full:
 
-1. `[tool.coverage.run]` needs `parallel = true` and `relative_files = true`
-   so each leg writes its own `.coverage.<suffix>` data file instead of
-   overwriting a shared one.
-2. Run the matrix (loop, tox, or nox). Each version leg runs
-   `pytest --cov` **without** any `fail_under` enforcement.
+1. Give each leg its own data file. `parallel = true` does not do that here: pytest-cov
+   combines its own files at the end of the run and leaves one `.coverage`, which the
+   next leg overwrites. Name it per leg with `COVERAGE_FILE`.
+2. Run the matrix (loop, tox, or nox) with the gate off in each leg:
+   `--cov-fail-under=0`, because pytest-cov otherwise applies the config's `fail_under`.
 3. Combine once, gate once:
 
 ```bash
+for v in 3.11 3.12 3.13 3.14 3.15; do
+  COVERAGE_FILE=".coverage.py$v" uv run --isolated -p "$v" --with pytest --with pytest-cov \
+    pytest --cov --cov-fail-under=0 || exit 1
+done
 uv run coverage combine
 uv run coverage report --fail-under=85
 ```
 
 Never enforce the threshold inside a version leg: code guarded by
-`sys.version_info >= (3, 13)` is legitimately unexecuted on the 3.10 leg, so a
+`sys.version_info >= (3, 13)` is legitimately unexecuted on the 3.11 leg, so a
 per-leg gate fails builds for having version-specific branches at all. Only the
 combined union is a meaningful number. (Same reasoning applies to uploading
 coverage from every CI leg — it double-counts or conflicts; combine
 deliberately.)
 
-Under tox, "coverage is 0% / no data collected" is almost always the parallel
-data files never being combined, or the project being imported from `.tox/`
-site-packages while `source = ["src"]` points elsewhere — `relative_files =
-true` plus a `coverage combine` step resolves both.
+In tox set `set_env = COVERAGE_FILE = .coverage.{env_name}`, in nox
+`session.run(..., env={"COVERAGE_FILE": f".coverage.{session.name}"})`.
+
+**0% under tox or nox.** Both install the package, so the tests import the copy in
+`.tox/…/site-packages` while `source = ["src"]` watches the checkout. Measure by import
+name and tell `combine` that the copies are the same files:
+
+```toml
+[tool.coverage.run]
+source = ["mypkg"]        # the import name, not a path; works in the uv loop too
+
+[tool.coverage.paths]
+source = ["src", ".tox/*/lib/python*/site-packages", ".nox/*/lib/python*/site-packages"]
+```
 
 ## Where CI takes over
 
@@ -159,7 +176,7 @@ them locally:
 - pytest good practices (src layout, installed-package testing) —
   https://docs.pytest.org/en/stable/explanation/goodpractices.html
 - tox-vs-nox live debate — https://github.com/astropy/astropy/issues/16412
-- nox `.python-version` footgun — https://github.com/wntrblm/nox/issues/1038
+- nox `.python-version` footgun (fixed in 2026.04.10) — https://github.com/wntrblm/nox/issues/1038
 - tox-uv — https://github.com/tox-dev/tox-uv
 - nox uv backend — https://nox.thea.codes/en/stable/usage.html
 - coverage.py combine mechanics — https://coverage.readthedocs.io/en/latest/cmd.html#combining-data-files

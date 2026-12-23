@@ -43,12 +43,17 @@ def read(path: Path) -> str:
         return ""
 
 
+def active(text: str) -> str:
+    """YAML without its comment lines: a control that is commented out is not there."""
+    return "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("#"))
+
+
 def workflow_texts(root: Path) -> dict[str, str]:
     wf_dir = root / ".github" / "workflows"
     if not wf_dir.is_dir():
         return {}
     return {
-        p.name: read(p)
+        p.name: active(read(p))
         for p in sorted(wf_dir.iterdir())
         if p.suffix in (".yml", ".yaml") and p.is_file()
     }
@@ -68,7 +73,7 @@ def check_dependabot(root: Path) -> None:
             ".github/dependabot.yml not found — no dependency-update automation",
         )
         return
-    text = read(cfg)
+    text = "\n" + active(read(cfg))
     ecosystems = re.findall(r"package-ecosystem:\s*[\"']?([A-Za-z-]+)", text)
     if any(e in ("pip", "uv") for e in ecosystems):
         report(
@@ -144,7 +149,7 @@ def requirement_lines(path: Path, seen: set[Path]) -> list[str]:
 
 
 def check_lockfile(root: Path) -> None:
-    for name in ("uv.lock", "poetry.lock", "pdm.lock", "Pipfile.lock"):
+    for name in ("uv.lock", "poetry.lock", "pdm.lock", "Pipfile.lock", "pylock.toml"):
         if (root / name).is_file():
             report("PASS", "lockfile", f"{name} present")
             return
@@ -181,7 +186,7 @@ def check_lockfile(root: Path) -> None:
     report(
         "FAIL",
         "lockfile",
-        "no lockfile (uv.lock/poetry.lock/pdm.lock/requirements) — "
+        "no lockfile (uv.lock/poetry.lock/pdm.lock/pylock.toml/requirements) — "
         "the dependency set is unpinned; fix via packaging setup first",
     )
 
@@ -255,12 +260,13 @@ def check_workflows(root: Path) -> None:
             "no SBOM/attestation step in workflows (optional; relevant at release)",
         )
     unpinned = []
+    locked = read(root / ".github" / "workflows" / "actions.lock")  # GitHub's own pinning
     for name, text in flows.items():
         for m in re.finditer(r"^\s*(?:-\s*)?uses:\s*([\w./-]+)@([\w.-]+)", text, re.MULTILINE):
             action, ref = m.group(1), m.group(2)
             if action.startswith("./"):
                 continue
-            if not re.fullmatch(r"[0-9a-f]{40}", ref):
+            if not re.fullmatch(r"[0-9a-f]{40}", ref) and f"{action}@{ref}" not in locked:
                 unpinned.append(f"{name}:{action}@{ref}")
     if unpinned:
         report(
@@ -282,9 +288,9 @@ def check_misc(root: Path) -> None:
             "security-policy",
             "no SECURITY.md — no documented way to report a vulnerability",
         )
-    pyproject = root / "pyproject.toml"
-    if pyproject.is_file() and re.search(r"^\s*exclude-newer\s*=", read(pyproject), re.MULTILINE):
-        report("PASS", "freshness-window", "[tool.uv] exclude-newer configured")
+    uv_config = read(root / "pyproject.toml") + "\n" + read(root / "uv.toml")
+    if re.search(r"^\s*exclude-newer\s*=", uv_config, re.MULTILINE):
+        report("PASS", "freshness-window", "uv exclude-newer configured")
     else:
         report(
             "NOTE",

@@ -67,13 +67,10 @@ wheel-exclude = ["**/*.dev.json"]
 
 Exclusions always take precedence over inclusions. To debug uv_build when it
 is driven by another frontend (`pip`, `python -m build`), set
-`RUST_LOG=uv=debug` (or `RUST_LOG=uv=verbose`). Known edge case: build
-isolation ignores project constraints while resolving dynamic build-backend
-requirements (astral-sh/uv issue #17950).
+`RUST_LOG=uv=debug` (or `RUST_LOG=uv=verbose`).
 
-If uv detects TOML 1.1-only syntax in `pyproject.toml` it may reformat the file
-and keep the original as `pyproject.toml.orig` — do not be surprised by that
-artifact appearing.
+The sdist holds two copies of the config: `pyproject.toml`, rewritten in TOML 1.0
+syntax, and your original as `pyproject.toml.orig`. The file in the repo is untouched.
 
 ## Hatchling
 
@@ -143,8 +140,8 @@ giving every consumer `Any` for your whole API.
 | --- | --- |
 | `uv_build` | keep it under the module root (`src/my_package/py.typed`); `uv init --lib` scaffolds it |
 | `hatchling` | keep it inside the directory listed in `[tool.hatch.build.targets.wheel] packages` |
-| `setuptools` | `[tool.setuptools.package-data] my_package = ["py.typed"]` |
-| `poetry-core` | an `include` entry under `[tool.poetry]` |
+| `setuptools` | automatic since 69.0 (`py.typed` and `.pyi` only); before that, and for every other data file, `[tool.setuptools.package-data] my_package = ["py.typed", "data/*.json"]` |
+| `poetry-core` | keep it inside the package directory; a `[tool.poetry]` `include` is only for files outside it |
 
 Always confirm in the artifact: `unzip -l dist/*.whl | grep py.typed` or run the
 bundled `scripts/check_wheel.py`, which fails if a source-tree `py.typed` is
@@ -165,9 +162,10 @@ absent from the wheel.
 
 ### From Poetry
 
-1. `uvx 'migrate-to-uv==0.12.0'` — converts `[tool.poetry.dependencies]` to
-   `[project.dependencies]`, dev groups to `[dependency-groups]`, and
-   `poetry.lock` to `uv.lock`. Pin the version: unpinned `uvx` runs whatever
+1. `uvx 'migrate-to-uv==0.12.0' --keep-current-build-backend` — converts
+   `[tool.poetry.dependencies]` to `[project.dependencies]`, dev groups to
+   `[dependency-groups]`, and `poetry.lock` to `uv.lock`. Without the flag it also
+   switches the build backend to `uv_build` in the same step. Pin the version: unpinned `uvx` runs whatever
    was most recently published, which is irreproducible and a supply-chain
    exposure; review and bump pins deliberately.
 2. Verify resolution: `uv lock && uv sync`, run the test suite.
@@ -179,8 +177,13 @@ absent from the wheel.
 
 ### From requirements.txt / pip-compile
 
-1. `uv add -r requirements.txt` (add `-c constraints.txt` if used) — populates
-   `[project.dependencies]` and `uv.lock` together.
+1. Hand-written `requirements.txt`: `uv add -r requirements.txt` (add
+   `-c constraints.txt` if used) — populates `[project.dependencies]` and `uv.lock`
+   together. Compiled by pip-tools: `uv add -r requirements.in -c requirements.txt`,
+   which keeps the locked versions in `uv.lock` and only the direct requirements in the
+   metadata (<https://docs.astral.sh/uv/guides/migration/pip-to-project/>). Importing
+   the compiled file itself turns every transitive pin into a published `==`
+   requirement.
 2. Move dev-only entries with `uv add --dev`.
 3. Delete `requirements*.txt`. If downstream tooling still needs one,
    `uv export` emits a compatible file — generate it, never hand-maintain it.

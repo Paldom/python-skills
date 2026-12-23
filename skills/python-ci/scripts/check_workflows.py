@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Read-only hygiene checks for GitHub Actions workflow files.
 
-Scans .github/workflows/*.yml|*.yaml and prints one finding per line:
+Scans .github/workflows/*.yml|*.yaml (and the `uses:` pins of composite actions under
+.github/actions/) and prints one finding per line:
 
     ERROR <file>:<line>: [E00x] <message>
     WARN  <file>:<line>: [W00x] <message>
@@ -11,13 +12,15 @@ Never modifies anything. Exit codes: 0 = no errors (warnings allowed),
 workflow files found).
 
 Checks
-  E001  `uses:` ref is not a 40-hex commit SHA (mutable tag/branch — repointable)
+  E001  `uses:` ref is not a 40-hex commit SHA (mutable tag/branch — repointable),
+        unless .github/workflows/actions.lock locks that ref for the workflow
   E002  unquoted python-version ending in 0 (YAML parses 3.10 as the float 3.1)
   E003  aggregator-style job (all-checks-passed/…) without `if: always()` —
         it gets skipped when a dependency fails, and skipped counts as success
   E004  that job stays green although a job it needs failed, was cancelled or was
         skipped (printing the result, or testing only for 'failure', is no guard)
-  W001  file sets no `permissions:` at workflow or job level (inherits repo default)
+  W001  file sets no `permissions:` at workflow or job level (inherits repo default),
+        or sets `write-all`
   W002  `pull_request_target` trigger present (secrets + untrusted fork input)
   W003  no `merge_group` trigger (only with --require-merge-group)
   W004  unquoted numeric python-version (works today, fragile — quote it)
@@ -34,13 +37,14 @@ import sys
 from pathlib import Path
 
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
-USES_RE = re.compile(r"^\s*(?:-\s+)?uses:\s*(['\"]?)([^'\"#\s]+)\1\s*(?:#.*)?$")
+USES_RE = re.compile(r"^\s*(?:-\s+)?(?:\{\s*)?uses:\s*(['\"]?)([^'\"#\s,}]+)\1")
 JOB_KEY_RE = re.compile(r"^(\s+)([A-Za-z_][A-Za-z0-9_-]*):\s*(?:#.*)?$")
 AGGREGATOR_NAME_RE = re.compile(
     r"(all[-_]?checks|checks[-_]?passed|all[-_]?green|aggregate|ci[-_]?gate|status[-_]?check)",
     re.IGNORECASE,
 )
-PV_INLINE_RE = re.compile(r"^\s*(?:-\s+)?python-version:\s*(\S.*?)\s*(?:#.*)?$")
+# The matrix axis is often called `python` instead of `python-version`.
+PV_INLINE_RE = re.compile(r"^\s*(?:-\s+)?python(?:-version)?:\s*(\S.*?)\s*(?:#.*)?$")
 BARE_VERSION_RE = re.compile(r"^\d+\.\d+$")
 LIST_ITEM_RE = re.compile(r"^(\s*)-\s*(.+?)\s*(?:#.*)?$")
 
@@ -55,13 +59,32 @@ def indent_of(line: str) -> int:
     return len(line) - len(line.lstrip(" "))
 
 
-def check_uses(path: Path, lineno: int, line: str) -> None:
+def locked_refs(repo: Path, workflow: str = "") -> set[str]:
+    """The `owner/action@ref` entries GitHub's workflow lockfile records for this workflow.
+
+    An onboarded workflow runs the locked commit, so a tag there is not a mutable ref.
+    Without a workflow name: every locked ref, which is how composite actions are covered.
+    """
+    try:
+        lock = (repo / ".github/workflows/actions.lock").read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return set()
+    if not workflow:
+        return set(re.findall(r"""(?m)^\s+['"]?([^'"\s]+@[^'"\s]+?)['"]?:\s*$""", lock))
+    entry = (
+        rf"""(?m)^\s+['"]?\.github/workflows/{re.escape(workflow)}['"]?:\s*\n((?:[ \t]+-.*\n?)*)"""
+    )
+    m = re.search(entry, lock)
+    return set(re.findall(r"""-\s*['"]?([^'"\s]+)""", m.group(1))) if m else set()
+
+
+def check_uses(path: Path, lineno: int, line: str, locked: set[str] = frozenset()) -> None:
     m = USES_RE.match(line)
     if not m:
         return
     ref = m.group(2)
-    if ref.startswith("./"):
-        return  # same-repo action/workflow: no ref to pin
+    if ref.startswith(("./", "$/")) or ref in locked:
+        return  # same-repo action/workflow, or pinned by the lockfile
     if ref.startswith("docker://"):
         if "@sha256:" not in ref:
             add(
@@ -118,26 +141,23 @@ def check_python_versions(path: Path, lines: list[str]) -> None:
                     "trailing-zero versions (3.10) silently break",
                 )
 
-    i = 0
-    while i < len(lines):
-        line = lines[i]
+    for i, line in enumerate(lines):
         m = PV_INLINE_RE.match(line)
-        i += 1
         if not m:
             continue
         value = m.group(1)
-        if value.startswith("["):
-            for token in value.strip("[]").split(","):
-                flag(token, i)
-        elif value:  # scalar form: python-version: 3.10
-            flag(value, i)
-        else:
+        if not value.startswith("["):  # scalar form: python-version: 3.10
+            flag(value, i + 1)
             continue
-        if value:
-            continue
+        for at in range(i, len(lines)):  # a flow list may span lines
+            text = value if at == i else re.sub(r"\s#.*$", "", lines[at])
+            for token in text.strip().strip("[]").split(","):
+                flag(token, at + 1)
+            if "]" in text:
+                break
     # block-list form: python-version:\n  - 3.10
     for idx, line in enumerate(lines):
-        if re.match(r"^\s*python-version:\s*(?:#.*)?$", line):
+        if re.match(r"^\s*python(?:-version)?:\s*(?:#.*)?$", line):
             base_indent = indent_of(line)
             j = idx + 1
             while j < len(lines):
@@ -306,7 +326,20 @@ def delegates(body: list[str]) -> bool:
     return uses and any(re.search(r"jobs:.*toJSON\(needs\)", ln) for ln in body)
 
 
-def check_file(path: Path, require_merge_group: bool) -> None:
+def trigger_line(code_lines: list[tuple[int, str]], event: str) -> int:
+    """The line that names this event under `on:` (block, list, flow or scalar), or 0."""
+    inside = False
+    for n, ln in code_lines:
+        if re.match(r"""["']?on["']?\s*:""", ln):
+            inside = True
+        elif inside and re.match(r"[^\s-]", ln):
+            return 0
+        if inside and re.search(rf"(?<![\w-]){event}(?![\w-])", re.sub(r"\s#.*$", "", ln)):
+            return n
+    return 0
+
+
+def check_file(path: Path, repo: Path, require_merge_group: bool) -> None:
     try:
         text = path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
@@ -315,21 +348,33 @@ def check_file(path: Path, require_merge_group: bool) -> None:
     lines = text.splitlines()
     code_lines = [(n, ln) for n, ln in enumerate(lines, 1) if not ln.lstrip().startswith("#")]
 
+    locked = locked_refs(repo, path.name)
     for n, ln in code_lines:
-        check_uses(path, n, ln)
-        if re.search(r"^\s*(-\s+)?pull_request_target\s*:?\s*(#.*)?$", ln):
-            add(
-                "WARN",
-                path,
-                n,
-                "W002",
-                "pull_request_target trigger — runs with base-repo secrets on "
-                "untrusted fork input; audit or replace with pull_request",
-            )
+        check_uses(path, n, ln, locked)
+    risky = trigger_line(code_lines, "pull_request_target")
+    if risky:
+        add(
+            "WARN",
+            path,
+            risky,
+            "W002",
+            "pull_request_target trigger — runs with base-repo secrets on "
+            "untrusted fork input; audit or replace with pull_request",
+        )
 
     check_python_versions(path, lines)
 
-    if not any(re.match(r"^\s*permissions\s*:", ln) for _, ln in code_lines):
+    grants = [ln for _, ln in code_lines if re.match(r"^\s*permissions\s*:", ln)]
+    if any("write-all" in ln for ln in grants):
+        add(
+            "WARN",
+            path,
+            1,
+            "W001",
+            "`permissions: write-all` hands every scope to every step — name the scopes "
+            "each job needs",
+        )
+    if not grants:
         add(
             "WARN",
             path,
@@ -339,9 +384,7 @@ def check_file(path: Path, require_merge_group: bool) -> None:
             "(often broad write); set `permissions: contents: read` at workflow level",
         )
 
-    if require_merge_group and not any(
-        re.search(r"^\s*(-\s+)?merge_group\s*:?\s*(#.*)?$", ln) for _, ln in code_lines
-    ):
+    if require_merge_group and not trigger_line(code_lines, "merge_group"):
         add(
             "WARN",
             path,
@@ -416,7 +459,12 @@ def main() -> int:
         return 2
 
     for f in files:
-        check_file(f, args.require_merge_group)
+        check_file(f, args.repo, args.require_merge_group)
+    locked = locked_refs(args.repo)
+    for action in sorted((args.repo / ".github" / "actions").rglob("action.y*ml")):
+        text = action.read_text(encoding="utf-8", errors="replace")
+        for n, ln in enumerate(text.splitlines(), 1):
+            check_uses(action, n, ln, locked)
 
     for level, path, line, code, msg in findings:
         stream = sys.stderr if level == "ERROR" else sys.stdout

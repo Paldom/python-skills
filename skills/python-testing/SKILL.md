@@ -147,11 +147,11 @@ in two steps instead — `uv run pytest --cov` then
 `uv run coverage report --fail-under=85` — the standalone coverage command's
 exit code is reliable.
 
-- Parallel runs (`pytest -n auto` via pytest-xdist) require `parallel = true`
-  and `relative_files = true`. Subprocesses spawned by tests need
-  `[tool.coverage.run] patch = ["subprocess"]` (coverage >= 7.10) — pytest-cov 7
-  dropped its own subprocess measurement — otherwise coverage comes back empty
-  or 0%.
+- Parallel runs (`pytest -n auto` via pytest-xdist): use `--cov`, never
+  `coverage run -m pytest -n auto`, which measures the controller only and reports 0%.
+  Subprocesses spawned by tests need `[tool.coverage.run] patch = ["subprocess"]`
+  (coverage >= 7.10) — pytest-cov 7 dropped its own subprocess measurement.
+  `relative_files = true` is for combining data from different machines.
 - A threshold is a floor, not a quality signal — it is trivially satisfied by
   tests without assertions. Steps 5–6 are the countermeasures. Patch/delta
   coverage on PRs is CI wiring (python-ci skill, if installed).
@@ -185,14 +185,23 @@ def test_roundtrip(s):
 
 ```python
 from hypothesis import settings
-settings.register_profile("ci", max_examples=1000)
+from hypothesis.database import DirectoryBasedExampleDatabase
+
+settings.register_profile(
+    "ci",
+    max_examples=1000,
+    deadline=None,          # shared runners are slow
+    derandomize=False,      # search new inputs on every run
+    database=DirectoryBasedExampleDatabase(".hypothesis/examples"),
+)
 settings.register_profile("dev", max_examples=25)
 ```
 
-- Persist the `.hypothesis/` example database (commit it, or cache it in CI) —
-  otherwise every run rediscovers known counterexamples from scratch.
-- `DeadlineExceeded` only on CI machines means slow shared runners — raise or
-  disable `deadline` in the ci profile deliberately; don't delete the test.
+- Set `derandomize` and `database` explicitly: on a CI machine Hypothesis starts from its
+  own `ci` profile, with **no example database** and the same inputs every run. Caching
+  `.hypothesis/` there does nothing until the profile names a database.
+- Keep that folder between runs (cache it in CI), and turn a counterexample that
+  matters into an `@example(...)` line — the only copy that cannot get lost.
 
 Property patterns, strategy design, and stateful testing:
 [references/beyond-coverage.md](references/beyond-coverage.md).
@@ -206,7 +215,7 @@ proves nothing by itself. Options — no settled winner, choose per constraints:
 
 | Tool | Character | Watch out |
 | --- | --- | --- |
-| mutmut | Mature, simplest CLI, pytest-first | Full-repo runs are slow — scope `paths_to_mutate` |
+| mutmut | Mature, simplest CLI, pytest-first | Full-repo runs are slow — scope with `only_mutate` |
 | cosmic-ray | Session-based, resumable, distributed | Heaviest setup; overkill for small packages |
 | pytest-gremlins | Runs as a pytest plugin | Newer; adoption evidence is thin — vet maintenance first |
 
@@ -219,13 +228,22 @@ uv add --dev mutmut
 uv run mutmut run
 ```
 
-- Scope the first run to one core module (`[tool.mutmut]` `source_paths`; `do_not_mutate` for generated code),
-  then triage survivors: a surviving mutant means a missing or weak assertion —
+- Scope the first run to one core module with `only_mutate`, and leave `source_paths` at
+  the package: mutmut copies only `source_paths`, so naming one file there breaks every
+  import of its siblings (`do_not_mutate` skips generated code):
+
+  ```toml
+  [tool.mutmut]
+  source_paths = ["src/"]
+  only_mutate = ["src/mypkg/parser.py"]
+  ```
+
+  Then triage survivors: a surviving mutant means a missing or weak assertion —
   or a genuinely equivalent mutant, which you mark and move on.
 - Do not gate CI on mutation score on day one; run it scoped or nightly and
-  treat the score as a diagnostic — mutmut 3.7.0's own unreleased notes still list
-  coverage-excluded lines being mutated, false survivors and timeouts counted as
-  kills. Practitioners report 85–95% mutation scores
+  treat the score as a diagnostic — mutmut's releases still fix wrong verdicts (3.8, 3.9
+  and the unreleased notes after 3.10: false survivors, crashes counted as kills), so
+  compare scores only within one version. Practitioners report 85–95% mutation scores
   as far more meaningful than the same number in line coverage.
 
 Triage workflow and the agent-era rationale:
@@ -243,20 +261,34 @@ Match the tool to the project — this debate is genuinely unsettled:
 | Already on tox | keep it; add tox-uv — speed-up, no config rewrite |
 
 ```bash
-for v in 3.11 3.12 3.13 3.14; do   # the versions requires-python promises; 3.10 is EOL 2026-10
-  uv run -p "$v" --with pytest --with pytest-cov pytest || exit 1
+for v in 3.11 3.12 3.13 3.14 3.15; do   # the versions requires-python promises
+  uv run --isolated -p "$v" --with pytest --with pytest-cov pytest || exit 1
 done
 ```
+
+`--isolated` keeps the project's `.venv` on its own Python; without it the loop leaves it
+on the last version.
 
 For tox or nox, swap the environment backend to uv (`tox-uv`, nox's uv backend):
 environment setup gets dramatically faster with no config-model change.
 
-- nox footgun: a repo-root `.python-version` file can silently pin every
-  session to the local dev version (https://github.com/wntrblm/nox/issues/1038).
+- nox older than 2026.04.10: a repo-root `.python-version` silently pins every session
+  that calls `uv sync`/`uv run` to that version
+  (https://github.com/wntrblm/nox/issues/1038) — upgrade nox.
 - Never enforce `fail_under` inside each version leg — a 3.13-only branch drops
-  coverage on the 3.10 leg. Locally: run the loop with `parallel = true`, then
-  `uv run coverage combine && uv run coverage report --fail-under=85` once. The
-  CI version of that split (artifacts, combine job) belongs to python-ci.
+  coverage on the 3.11 leg. Give each leg its own data file (pytest-cov writes one
+  `.coverage` whatever `parallel` says, so the last leg would overwrite the others) and
+  gate once:
+
+  ```bash
+  for v in 3.11 3.12 3.13 3.14 3.15; do
+    COVERAGE_FILE=".coverage.py$v" uv run --isolated -p "$v" --with pytest --with pytest-cov \
+      pytest --cov --cov-fail-under=0 || exit 1
+  done
+  uv run coverage combine && uv run coverage report --fail-under=85
+  ```
+
+  The CI version of that split (artifacts, combine job) belongs to python-ci.
 
 Configs and trade-offs in depth:
 [references/multi-version.md](references/multi-version.md).
@@ -289,7 +321,9 @@ Done means:
 | --- | --- |
 | Coverage gate "passes" while below threshold | pytest-cov < 7.1 aggregate exit-code bug or rounding; prove the gate (step 4) or gate via standalone `coverage report --fail-under` |
 | Strictness flags mysteriously not applied | `[tool.pytest]` on pytest <9 (silently ignored), a shadowing `pytest.toml`/`pytest.ini`, or pytest 9.0.x — a regression silently ignored `--strict-markers`/`--strict-config` inside `addopts` (fixed 9.1.0, 2026-06); on >= 9 prefer the `strict_markers`/`strict_config` ini keys |
-| Coverage 0% or empty under `pytest -n auto` | missing `parallel`/`relative_files`; test-spawned subprocesses need coverage's `patch = ["subprocess"]` (pytest-cov 7 no longer measures them) |
+| Coverage 0% or empty under `pytest -n auto` | started as `coverage run -m pytest -n auto`, which sees only the controller — use `pytest -n auto --cov`; test-spawned subprocesses need coverage's `patch = ["subprocess"]` (pytest-cov 7 no longer measures them) |
+| Coverage 0% under tox or nox, fine with `uv run pytest` | the tests import the installed copy, `source = ["src"]` watches the checkout — use the import name plus `[tool.coverage.paths]` (references/multi-version.md) |
+| `coverage combine` says "No data to combine" after a version loop | every leg wrote the same `.coverage` — set `COVERAGE_FILE` per leg (step 7) |
 | Coverage config edits change nothing | a `.coveragerc` wins over pyproject — delete one |
 | Gate script keys on a specific exit code | the tools disagree: coverage.py `fail_under` exits 2, pytest-cov exits 1, pytest exits 5 when no tests were collected — gate on non-zero |
 | `fail_under = 90` with `branch = true` "passes" at 85% branch coverage | the total combines statement and branch opportunities; it is not a branch-only minimum — read the branch column, or gate branches separately |
@@ -297,8 +331,8 @@ Done means:
 | Suite green right after an agent edited the tests | proves nothing — review test diffs before source diffs, run mutation testing; researchers have shown agents faking green via an injected `conftest.py`, so verify in an environment the agent cannot write to |
 | Generated tests pass but catch no regressions | mock-heavy tests, a documented agent bias (https://arxiv.org/abs/2602.00409) — require behavioral assertions on the public API, not mock call counts |
 | Hypothesis rejects most examples (`filter_too_much`) | replace `assume()` with bounded strategies |
-| Hypothesis finds a bug, next run forgets it | `.hypothesis/` database not persisted across runs |
-| Flaky `DeadlineExceeded` on CI only | slow shared runners — adjust `deadline` in the ci profile |
+| Hypothesis finds a bug in CI, next run forgets it | its built-in `ci` profile has no example database — name one in the profile and cache `.hypothesis/` (step 5) |
+| Flaky `DeadlineExceeded` on slow machines | set `deadline=None` in that profile; the built-in `ci` profile already does |
 
 ## Files
 

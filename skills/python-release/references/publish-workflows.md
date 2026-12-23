@@ -32,14 +32,13 @@ secret. Swap the publish job's last step:
       - run: uv publish
 ```
 
-Trade-off vs `pypa/gh-action-pypi-publish`: one tool for the whole pipeline,
-but check current uv release notes for attestation behavior before relying on
-PEP 740 attestations from this path — the PyPA action generates them
-automatically under trusted publishing. Multi-index caveats: `uv publish`
-cannot resolve an index configured with `explicit = true`
-(<https://github.com/astral-sh/uv/issues/9919>), and `--check-url` (or the
-index's `url` next to `publish_url`) is what makes re-runs skip
-already-uploaded files.
+Trade-off vs `pypa/gh-action-pypi-publish`: one tool for the whole pipeline, but
+`uv publish` generates no PEP 740 attestations (as of uv 0.14 it uploads
+`*.publish.attestation` files it finds next to the artifacts and nothing more), while
+the PyPA action makes them automatically under trusted publishing. Re-runs: PyPI
+accepts identical files again; another registry needs `--check-url <index url>` to skip
+them. A named index (`uv publish --index testpypi`, with `publish-url` under
+`[[tool.uv.index]]`) is read from `pyproject.toml`, so that job needs a checkout.
 
 ## python-semantic-release on push to main
 
@@ -71,6 +70,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # PSR silently mis-computes the bump on shallow clones
+          persist-credentials: true # this job pushes the bump commit and the tag
           token: ${{ secrets.RELEASE_BOT_TOKEN }} # PAT/App token, NOT GITHUB_TOKEN
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: Semantic release
@@ -115,7 +115,7 @@ jobs:
       contents: write
       pull-requests: write
     steps:
-      - uses: googleapis/release-please-action@551209b7dd10cb61b2fbcdce28aa097d1e689759 # v5.0.3
+      - uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5.0.4
         with:
           release-type: python
           token: ${{ secrets.RELEASE_BOT_TOKEN }} # so the release PR runs CI and the tag triggers publish
@@ -161,7 +161,7 @@ Rehearse the whole pipeline before the first real publish:
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           repository-url: https://test.pypi.org/legacy/
-          skip-existing: true
+          skip-existing: true # rehearsals repeat a version; never on the production job
 ```
 
 3. Verify in a clean environment, in two steps. Anyone can register your dependencies'
@@ -183,7 +183,7 @@ Pinned SHAs in these recipes were resolved at authoring time (tags in the
 trailing comments). To bump a pin:
 
 ```bash
-gh api repos/actions/checkout/commits/v6.0.3 --jq .sha
+gh api repos/actions/checkout/commits/v7.0.1 --jq .sha
 ```
 
 Update the SHA and the comment together — a comment that lies about the SHA is

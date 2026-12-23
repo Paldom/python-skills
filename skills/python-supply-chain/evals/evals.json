@@ -89,6 +89,25 @@
         "enables push protection and secret scanning so the class of incident is blocked going forward",
         "adds a CI secret-scan backstop (e.g. gitleaks) that fails the build on new findings"
       ]
+    },
+    {
+      "type": "quality",
+      "prompt": "write the github actions steps that attest our wheels and sbom.cdx.json into attest-steps.yml",
+      "checks": [
+        {
+          "command": [
+            "python3",
+            "-c",
+            "import re,sys;t='\\n'.join(l for l in open('attest-steps.yml').read().splitlines() if not l.lstrip().startswith('#'));sys.exit(0 if len(re.findall(r'uses:\\s*actions/attest@',t))>=2 and 'sbom-path' in t and 'actions/attest-sbom@' not in t else 1)"
+          ]
+        }
+      ],
+      "expected_behavior": [
+        "uses the current attest action for both the build provenance and the SBOM, not the deprecated SBOM action",
+        "pins the action to a commit SHA or leaves an explicit placeholder with how to resolve it",
+        "names the job permissions the steps need",
+        "says that consumers have to verify and shows the command"
+      ]
     }
   ]
 }

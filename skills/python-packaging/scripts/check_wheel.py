@@ -24,6 +24,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 import tarfile
 import zipfile
@@ -74,8 +75,11 @@ def find_source_py_typed(root: Path) -> list[str]:
     found: list[str] = []
     for p in sorted(root.rglob("py.typed")):
         rel = p.relative_to(root)
-        if any(part in SOURCE_SKIP_DIRS for part in rel.parts):
-            continue
+        if any(part in SOURCE_SKIP_DIRS or part.startswith(".") for part in rel.parts):
+            continue  # also .claude/worktrees and other hidden copies of the tree
+        inner = list(p.parents)[: len(rel.parts) - 1]
+        if any((d / "pyproject.toml").is_file() for d in inner):
+            continue  # a workspace member: its own wheel ships that marker
         parts = rel.parts
         if parts and parts[0] == "src":
             parts = parts[1:]
@@ -102,7 +106,8 @@ def check_wheel(path: Path, expected: list[str]) -> None:
             if bad is not None:
                 err(label, f"corrupt zip member {bad!r}")
                 return
-            names = zf.namelist()
+            # <dist>.data/purelib|platlib/ installs next to the packages.
+            names = [re.sub(r"^[^/]+\.data/(?:pure|plat)lib/", "", name) for name in zf.namelist()]
     except zipfile.BadZipFile as exc:
         err(label, f"not a valid zip/wheel: {exc}")
         return
@@ -129,7 +134,7 @@ def check_wheel(path: Path, expected: list[str]) -> None:
         )
     if len(tops) > 1:
         infos.append(
-            f"INFO {label}: {len(tops)} top-level entries — fine for setuptools/hatchling, unsupported by uv_build"
+            f"INFO {label}: {len(tops)} top-level entries — uv_build needs each one listed in module-name"
         )
 
     for exp in expected:

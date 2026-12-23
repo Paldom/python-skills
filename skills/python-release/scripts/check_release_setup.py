@@ -131,7 +131,7 @@ def load_toml(path: Path) -> dict | None:
     try:
         with path.open("rb") as fh:
             return tomllib.load(fh)
-    except (OSError, tomllib.TOMLDecodeError) as exc:
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
         add("ERROR", "toml-parse", str(path), f"cannot parse: {exc}")
         return None
 
@@ -146,6 +146,9 @@ def check_pyproject(repo: Path) -> tuple[str | None, str | None, bool]:
     if data is None:
         return None, None, False
     project = data.get("project", {})
+    if not isinstance(project, dict):
+        add("ERROR", "project-name", str(pyproject), "`project` is not a table")
+        return None, None, False
     name = project.get("name")
     if not name:
         add("ERROR", "project-name", str(pyproject), "[project] has no name")
@@ -276,6 +279,8 @@ def check_workflows(repo: Path) -> None:
         except OSError as exc:
             add("WARN", "workflow-read", str(wf), f"cannot read: {exc}")
             continue
+        # A comment ("no PYPI_API_TOKEN needed") configures nothing.
+        text = re.sub(r"(?m)(^|\s)#.*$", "", text)
         low = text.lower()
         for hint in TOKEN_HINTS:
             if hint in text:
@@ -288,7 +293,7 @@ def check_workflows(repo: Path) -> None:
         if not any(h in low for h in PUBLISH_HINTS):
             continue
         publish_found = True
-        check_publish_workflow(wf, text, low)
+        check_publish_workflow(wf, text)
     if not publish_found:
         add(
             "WARN",
@@ -298,18 +303,22 @@ def check_workflows(repo: Path) -> None:
         )
 
 
-def check_publish_workflow(wf: Path, text: str, low: str) -> None:
+def check_publish_workflow(wf: Path, text: str) -> None:
     rel = str(wf)
     # Heuristic checks: line-oriented regexes, not a YAML parse. Good enough to
     # catch the standard misconfigurations; a hand-obfuscated workflow can fool them.
-    if "pull_request_target" in low:
+    # Only the `on:` block: a job or concurrency group called `release`, or an action's
+    # `tags:` input, is no trigger.
+    on = re.search(r"""(?ms)^["']?on["']?\s*:.*?(?=^[^\s-]|\Z)""", text)
+    triggers = on.group(0) if on else ""
+    if "pull_request_target" in triggers:
         add(
             "ERROR",
             "dangerous-trigger",
             rel,
             "publish-related workflow triggered by pull_request_target — a fork PR can run with secrets/OIDC access",
         )
-    if re.search(r"^\s*tags:", text, re.MULTILINE) or "release:" in text:
+    if re.search(r"\btags\s*:|\brelease\b", triggers):
         add("OK", "tag-trigger", rel, "tag/release-triggered")
     else:
         add(
@@ -359,8 +368,12 @@ def check_publish_workflow(wf: Path, text: str, low: str) -> None:
             rel,
             "contents: write in a publishing workflow — publishing needs none; keep tag-writing jobs in a separate workflow",
         )
+    try:  # GitHub's workflow lockfile pins the refs it lists
+        lock = (wf.parent / "actions.lock").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        lock = ""
     for ref in USES_RE.findall(text):
-        if ref.startswith(("./", "docker://")):
+        if ref.startswith(("./", "$/", "docker://")) or ref in lock:
             continue
         _, _, pin = ref.partition("@")
         if not pin:

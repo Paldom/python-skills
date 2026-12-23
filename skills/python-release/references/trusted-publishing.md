@@ -70,7 +70,10 @@ even though the package exists. Work through, in order:
 5. **Missing `id-token: write`.** Note that setting any job-level
    `permissions:` block removes all unlisted permissions — make sure the
    publish job has `id-token: write` itself.
-6. **Wrong registry.** Publishing to TestPyPI with only a pypi.org publisher
+6. **Forbidden trigger.** PyPI refuses tokens from `pull_request_target` and
+   `issue_comment` runs even when every field matches. Publish from a tag push,
+   a `release` event or `workflow_dispatch`.
+7. **Wrong registry.** Publishing to TestPyPI with only a pypi.org publisher
    registered (or vice versa).
 
 Do **not** "fix" this by falling back to a long-lived API token — the config

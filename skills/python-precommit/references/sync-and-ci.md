@@ -58,6 +58,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with: { python-version: "3.12" }
       - run: python -m pip install pre-commit==4.7.0   # match the version in uv.lock
@@ -74,14 +75,12 @@ Notes:
 - `pre-commit run --all-files` exits 0 only when every hook passes and nothing
   was modified — clean CI pass/fail semantics. `--show-diff-on-failure` prints
   what a formatter would have changed, so the PR author can fix locally.
-- `language: system` hooks (the `uv run mypy` pre-push recipe) need their tool
-  installed in the job — add `uv sync` first, or scope the CI run with
-  `SKIP=mypy,pytest` and let dedicated CI jobs cover those (the python-ci
-  skill's territory).
-- Pre-push-stage hooks don't run in `pre-commit run` by default (it runs the
-  `pre-commit` stage); use `pre-commit run --all-files --hook-stage pre-push`
-  in a separate step if you want them mirrored, or rely on the dedicated CI
-  jobs.
+- Pre-push-stage hooks (the `uv run mypy` and `pytest` recipes) don't run in
+  `pre-commit run` by default (it runs the `pre-commit` stage). Mirror them with
+  `uv sync` and `pre-commit run --all-files --hook-stage pre-push` in a separate step,
+  or let dedicated CI jobs cover them (the python-ci skill's territory).
+- A local hook at the commit stage (`language: unsupported`/`system`) needs its tool in
+  the job: add `uv sync` first, or skip it with `SKIP=<hook-id>`.
 - A weekly scheduled `run --all-files` catches files nobody has touched in
   recent PRs.
 - [`pre-commit/action`](https://github.com/pre-commit/action) still works

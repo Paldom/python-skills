@@ -71,7 +71,7 @@ def candidate_packages(root: Path) -> list[Path]:
 def locate_package(root: Path, name: str | None) -> Path | None:
     if name:
         for base in (root / "src", root):
-            pkg = base / name
+            pkg = base / name.replace(".", "/")  # acme.tool: a package in a namespace
             if (pkg / "__init__.py").is_file():
                 return pkg
         report(
@@ -161,7 +161,10 @@ def main() -> int:
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    ap.add_argument("--package", help="import package name (auto-detected when unambiguous)")
+    ap.add_argument(
+        "--package",
+        help="import package name, dotted inside a namespace (auto-detected when unambiguous)",
+    )
     ap.add_argument("--root", type=Path, default=Path.cwd(), help="project root (default: cwd)")
     ap.add_argument("--dist", type=Path, help="artifacts directory (default: <root>/dist)")
     ap.add_argument(
@@ -179,7 +182,9 @@ def main() -> int:
     if pkg_dir is None:
         print(f"FAIL: {failures} error(s)")
         return 1
-    pkg = pkg_dir.name
+    # The path an importer sees: acme/tool for a package in the namespace `acme`.
+    base = root / "src" if pkg_dir.is_relative_to(root / "src") else root
+    pkg = pkg_dir.relative_to(base).as_posix()
 
     marker = pkg_dir / "py.typed"
     if marker.is_file():

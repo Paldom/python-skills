@@ -1,7 +1,7 @@
 # Hardening GitHub Actions workflows
 
 **Contents:** [Threat model](#threat-model-the-ci-runner-is-a-trust-boundary) ·
-[SHA pinning](#sha-pin-every-action) ·
+[SHA pinning](#sha-pin-every-action) · [Workflow lockfile](#or-lock-them-githubs-workflow-lockfile) ·
 [GITHUB_TOKEN scoping](#minimal-github_token-permissions) ·
 [zizmor and actionlint](#zizmor-and-actionlint) ·
 [pull_request_target and fork PRs](#pull_request_target-and-fork-prs) ·
@@ -52,6 +52,29 @@ Rules:
   automatically — make sure pin updates always arrive as reviewable PRs, never
   silent rewrites.
 
+## Or lock them: GitHub's workflow lockfile
+
+Generally available since 2026-10-28 on github.com (all plans), and what GitHub now
+recommends over SHA pins: `.github/workflows/actions.lock` records the commit of every
+action a workflow uses, *including the actions those actions use*, and the runner checks
+it. The YAML keeps readable tags.
+
+```bash
+gh extension install github/gh-actions-lock    # installs a gh extension: ask first
+gh actions-lock .github/workflows/ci.yml       # onboard one workflow; no path = all
+gh actions-lock --verify                       # CI check: fails on a stale lockfile
+```
+
+- It also rewrites `uses: x@v4` to the exact version, so review the whole diff.
+- Dependabot updates the entries of onboarded workflows; it never onboards a new one.
+- Not covered, still pin by hand: reusable workflows (`jobs.<id>.uses`, SHA) and
+  container images (`@sha256:`).
+- An Actions allowlist with tag entries (`actions/checkout@v7`) stops matching once a
+  workflow is onboarded.
+- Not on GitHub Enterprise Server. zizmor reads the lockfile since 1.32 (experimental).
+
+SHA pins stay right where the lockfile is not an option.
+
 ## Minimal GITHUB_TOKEN permissions
 
 The workflow token defaults to whatever the repo/org default is — often broad
@@ -72,6 +95,9 @@ jobs:
   else. `id-token: write` belongs only in publish jobs (python-release
   territory); `contents: write` only where something commits back — which a
   quality gate should not do (CI verifies, it does not mutate).
+- `actions/checkout` leaves the job's token in the checkout unless told otherwise, where
+  every later step can read it. Set `persist-credentials: false`; a job that really
+  pushes says `persist-credentials: true` so the exception is visible.
 - Also set the repo-level Actions default to read-only
   (Settings → Actions → General → Workflow permissions), so a workflow that
   forgets a `permissions:` block fails closed instead of open.
@@ -118,9 +144,14 @@ through exactly this in third-party actions.
 - Repo setting "Require approval for all external contributors" stops fork PRs
   from running workflows before a maintainer looks — cheap and effective for
   small-maintainer repos.
-- GitHub has tightened `pull_request_target` and checkout defaults in rolling
-  changes through 2025–2026; verify current semantics in GitHub's changelog
-  rather than assuming either the old or new behavior.
+- GitHub now blocks the two worst cases by default, which also explains workflows that
+  broke in 2026: `actions/checkout` v7 refuses fork PR code under
+  `pull_request_target` and PR-triggered `workflow_run`
+  (https://github.blog/changelog/2026-06-18-safer-pull_request_target-defaults-for-github-actions-checkout/),
+  and since 2026-12-02 public repositories do not run `pull_request_target` at all
+  unless an Actions event policy allows it
+  (https://github.blog/changelog/2026-11-02-pull_request_target-blocked-by-default-december-2/).
+  Allow it per workflow file, never for the whole repository.
 
 ## Caches as a trust boundary
 
@@ -140,6 +171,9 @@ combined with `pull_request_target`.
   (https://github.blog/changelog/2026-06-26-read-only-actions-cache-for-untrusted-triggers/)
   — directionally good, but design as if fork-writable caches are hostile
   regardless of platform version.
+- `cache-mode: read | write | write-only | none` sets this explicitly per workflow or
+  job (github.com, since 2026-09-10) — `none` for a job that builds a release.
+  actionlint 1.7.12 does not know the key yet and reports it as a syntax error.
 
 ## Agent-proofing the gate
 

@@ -67,7 +67,8 @@ jobs:
       - uses: actions/checkout@<commit-sha>          # vX.Y.Z — see pinning note
         with:
           fetch-depth: 0        # full history: scan every commit in the push
-      - uses: gitleaks/gitleaks-action@<commit-sha>  # vX.Y.Z
+          persist-credentials: false
+      - uses: gitleaks/gitleaks-action@<commit-sha>  # v3.Y.Z — v2 needs Node 20, gone from the runners
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }}   # required for ORG repos
@@ -120,6 +121,8 @@ jobs:
         language: [python, actions]   # 'actions' scans the workflow files themselves
     steps:
       - uses: actions/checkout@<commit-sha>                 # vX.Y.Z
+        with:
+          persist-credentials: false
       - uses: github/codeql-action/init@<commit-sha>        # vX.Y.Z
         with:
           languages: ${{ matrix.language }}
@@ -150,8 +153,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@<commit-sha>          # vX.Y.Z
+        with:
+          persist-credentials: false
       - uses: astral-sh/setup-uv@<commit-sha>        # vX.Y.Z
-      - run: uv export --format requirements-txt --no-emit-project -o audit-req.txt
+      - run: uv export --locked --format requirements-txt --no-emit-project -o audit-req.txt
       - run: uvx --from pip-audit==2.10.1 pip-audit -r audit-req.txt --no-deps
         # ==2.10.1 is an example pin — substitute the current PyPI release
 ```
@@ -203,8 +208,9 @@ norm, not an emergency.
 | `syft` | either format, broader ecosystem coverage | container images / mixed repos |
 
 ```bash
-uv export --locked --no-default-groups --format requirements-txt --no-emit-project -o /tmp/sbom-req.txt
-uvx --from cyclonedx-bom==9.0.2 cyclonedx-py requirements /tmp/sbom-req.txt -o sbom.cdx.json
+req="$(mktemp)"
+uv export --locked --no-default-groups --format requirements-txt --no-emit-project -o "$req"
+uvx --from cyclonedx-bom==9.0.2 cyclonedx-py requirements "$req" -o sbom.cdx.json
 # ==9.0.2 is an example pin — substitute the current PyPI release
 ```
 
@@ -224,22 +230,26 @@ permissions:
   contents: read
   id-token: write          # OIDC identity for signing
   attestations: write
+  artifact-metadata: write # storage record next to the attestation
 steps:
   # ... build step producing dist/ ...
-  - uses: actions/attest-build-provenance@<commit-sha>   # vX.Y.Z
+  - uses: actions/attest@<commit-sha>   # vX.Y.Z — build provenance
     with:
       subject-path: "dist/*"
-  - uses: actions/attest-sbom@<commit-sha>               # vX.Y.Z
+  - uses: actions/attest@<commit-sha>   # vX.Y.Z — SBOM
     with:
       subject-path: "dist/*"
       sbom-path: "sbom.cdx.json"
 ```
 
+`actions/attest` v4 covers both cases. `actions/attest-sbom` is deprecated in its favour
+and `actions/attest-build-provenance` is a wrapper around it; existing uses keep working.
+
 GitHub Artifact Attestations are built on Sigstore; the workflow's OIDC identity is
 the ephemeral signing key (docs:
 <https://docs.github.com/en/actions/concepts/security/artifact-attestations>).
-Known limits to state up front: provenance from private repos is restricted
-(enterprise-gated — check current docs), trusted-publishing/attestation flows don't
+Known limits to state up front: private and internal repos need GitHub Enterprise
+Cloud (public repos: every current plan), trusted-publishing/attestation flows don't
 cover self-hosted runners or non-GitHub CI, and OIDC reduces but does not eliminate
 token risk — a compromised workflow run can still mint valid short-lived credentials.
 

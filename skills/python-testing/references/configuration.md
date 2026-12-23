@@ -1,12 +1,12 @@
 # pytest and coverage configuration in depth
 
 **Contents:** [Config source precedence](#config-source-precedence) ·
-[The pytest 9 table question](#the-pytest-9-table-question) ·
+[The two pyproject tables](#the-two-pyproject-tables) ·
 [Recommended pytest block](#recommended-pytest-block) ·
 [Recommended coverage block](#recommended-coverage-block) ·
 [Proving the gate](#proving-the-gate) ·
 [Parallelism and combining data](#parallelism-and-combining-data) ·
-[Weakly-sourced leads](#weakly-sourced-leads) · [Sources](#sources)
+[Per-test contexts on 3.14+](#per-test-contexts-on-python-314) · [Sources](#sources)
 
 ## Config source precedence
 
@@ -175,11 +175,15 @@ from multiple runs (below).
 
 ## Parallelism and combining data
 
-**pytest-xdist** (`pytest -n auto`) splits tests across workers, each writing
-its own data file. Requirements for coverage to survive this:
+**pytest-xdist** (`pytest -n auto`) splits tests across workers. With `--cov`,
+pytest-cov collects every worker's data and combines it, no extra setting needed. What
+does need one:
 
-- `[tool.coverage.run] parallel = true` — data files get unique suffixes
-  (`.coverage.<host>.<pid>.<random>`) instead of clobbering each other.
+- `coverage run -m pytest -n auto` measures the controller process only and reports 0%.
+  Use `pytest -n auto --cov`.
+- `parallel = true` gives each `coverage run` its own `.coverage.<host>.<pid>.<random>`.
+  pytest-cov ignores it for the final file: one run leaves one `.coverage`, so separate
+  runs you want to combine each need their own `COVERAGE_FILE`.
 - `relative_files = true` — paths recorded relative to the repo root so data
   from different working directories/runners lines up.
 - Subprocesses spawned *by tests* (`subprocess`, `multiprocessing`) are not
@@ -187,12 +191,11 @@ its own data file. Requirements for coverage to survive this:
   patch = ["subprocess"]` (coverage >= 7.10; pytest-cov 7.0 dropped its own
   subprocess support) — see https://coverage.readthedocs.io/en/latest/subprocess.html.
 
-Symptom of getting this wrong: coverage reports 0% or "no data collected"
-under `-n auto` while a serial run looks fine.
-
 **Combining across runs** (multiple Python versions, unit vs integration):
 
 ```bash
+COVERAGE_FILE=.coverage.unit uv run pytest --cov --cov-fail-under=0 tests/unit
+COVERAGE_FILE=.coverage.integration uv run pytest --cov --cov-fail-under=0 tests/integration
 uv run coverage combine          # merges .coverage.* into .coverage
 uv run coverage report --fail-under=85
 ```
@@ -206,18 +209,17 @@ A conflicting-advice note: some setups use `coverage run -m pytest` instead of
 the opposite — prefer `pytest -n auto --cov`. Pick based on whether you use
 xdist; don't mix both invocation styles in one repo.
 
-## Weakly-sourced leads
+## Per-test contexts on Python 3.14+
 
-Verify before acting; both were single-sourced in the research behind this
-skill:
+Since 3.14 coverage measures with `sys.monitoring` by default, and that core does not
+record dynamic contexts or run file-tracer plugins. `pytest --cov --cov-context=test` then
+warns, or with `filterwarnings = ["error"]` fails every test. Use the C tracer when you
+need either (https://coverage.readthedocs.io/en/latest/config.html):
 
-- **Python 3.14+ `sys.monitoring` core**: reported to silently break per-test
-  ("dynamic context") coverage tracking, with `COVERAGE_CORE=ctrace` as the
-  fallback. Check the coverage.py changelog
-  (https://coverage.readthedocs.io/en/latest/changes.html) if per-test
-  contexts misbehave on 3.14+.
-- OpenSSF-badge-driven coverage floors appearing as external requirements —
-  observed once, not an established pattern.
+```toml
+[tool.coverage.run]
+core = "ctrace"      # or COVERAGE_CORE=ctrace for one run
+```
 
 ## Sources
 

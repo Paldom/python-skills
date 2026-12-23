@@ -13,10 +13,10 @@
 mypy `strict = true` is a bundle of individual flags (per the
 [mypy config docs](https://mypy.readthedocs.io/en/stable/config_file.html)):
 `disallow_untyped_defs`, `disallow_incomplete_defs`, `disallow_untyped_calls`,
-`disallow_any_generics`, `disallow_untyped_decorators`, `check_untyped_defs`,
-`no_implicit_optional`, `warn_redundant_casts`, `warn_return_any`,
-`warn_unused_ignores`, `strict_equality` — as of mypy 1.x; the bundle changes
-across releases (mypy 2.0 also flipped `local_partial_types` and `strict_bytes`
+`disallow_any_generics`, `disallow_subclassing_any`, `disallow_untyped_decorators`,
+`check_untyped_defs`, `warn_redundant_casts`, `warn_return_any`, `warn_unused_ignores`,
+`no_implicit_reexport`, `strict_equality`, `extra_checks` — as of mypy 2.5; the bundle
+changes across releases (mypy 2.0 also flipped `local_partial_types` and `strict_bytes`
 on globally), so confirm the current list with `mypy --help`. Knowing the
 components matters because the ratchet turns them on one at a time.
 
@@ -36,9 +36,10 @@ keep new code strict while legacy code is exempted rather than fixed at once:
    `check_untyped_defs = true` immediately, or the run is skipping every
    unannotated function body and the green result is a lie.
 2. **Fix high-signal errors only** — real bugs the baseline surfaces.
-3. **Optional-correctness first** — `no_implicit_optional` plus strict
-   optional checking is the single biggest ROI step; most real bugs live in
-   `None` handling.
+3. **Optional-correctness first** — fix the `None` errors before anything stylistic;
+   most real bugs live there. Both checks behind them (`strict_optional`,
+   `implicit_optional = false`) are mypy's defaults: this step is about never switching
+   them off to get green.
 4. **Require annotations** — `disallow_untyped_defs` +
    `disallow_incomplete_defs`, usually per-module as code gets touched.
 5. **Strict islands** — full `strict = true` for new/core modules while
@@ -53,7 +54,7 @@ are migrated. If the list grows, the ratchet is broken.
 
 ```toml
 [tool.mypy]
-python_version = "3.10"
+python_version = "3.11"
 strict = true
 warn_unused_ignores = true
 # plugins = ["pydantic.mypy"]        # if pydantic is in play
@@ -63,7 +64,8 @@ warn_unused_ignores = true
 module = ["myapp.legacy.*", "myapp.migrations.*"]
 ignore_errors = true
 
-# Tests often relax annotation requirements without going untyped
+# Tests often relax annotation requirements without going untyped. Matches only when
+# tests/ is a package (has __init__.py); otherwise the modules are named test_x, not tests.test_x
 [[tool.mypy.overrides]]
 module = ["tests.*"]
 disallow_untyped_defs = false
@@ -85,7 +87,7 @@ include = ["src", "tests"]
 exclude = ["**/legacy"]                              # added on top of pyright's defaults
 typeCheckingMode = "standard"                        # base level while migrating
 strict = ["src/myapp/core", "src/myapp/api"]         # strict islands, grow this list
-pythonVersion = "3.10"
+pythonVersion = "3.11"
 reportMissingTypeStubs = "warning"                   # strict's noisiest rule, downgraded
 ```
 
@@ -128,8 +130,9 @@ Two newer checkers attack the same pain structurally instead of procedurally:
   code, letting aggressive inference turn on immediately with debt paid down
   later — the ratchet run in reverse.
 
-Both are worth watching; neither has a plugin system, so plugin-dependent
-stacks (Django/SQLAlchemy/Pydantic-via-mypy) can't migrate yet.
+Neither has a plugin system. Pydantic and much of Django are built in (see
+[checker-selection.md](checker-selection.md)); a stack that needs any other mypy plugin
+can't migrate.
 
 ## Sources
 

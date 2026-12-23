@@ -76,24 +76,39 @@ Register in `tests/conftest.py`, select per environment:
 
 ```python
 from hypothesis import settings
+from hypothesis.database import DirectoryBasedExampleDatabase
 
-settings.register_profile("ci", max_examples=1000)
+settings.register_profile(
+    "ci",
+    max_examples=1000,
+    deadline=None,
+    derandomize=False,
+    database=DirectoryBasedExampleDatabase(".hypothesis/examples"),
+)
 settings.register_profile("dev", max_examples=25)
 # select with: pytest --hypothesis-profile=ci
 ```
 
+**Hypothesis ships a `ci` profile of its own** and activates it when it detects a CI
+machine: `derandomize=True`, `deadline=None`, `database=None`, `too_slow` suppressed. A
+profile registered there inherits those values, so `max_examples=1000` alone means the
+same 1000 inputs on every run and no memory of a failure. Decide on purpose:
+
+- pull requests: `derandomize=True` is fair — a red run is about the change, not luck;
+- a nightly job: `derandomize=False` plus a database, to search further every night.
+
 Knobs that matter: `max_examples` (default 100), `deadline` (per-example time
-limit — slow shared CI runners cause spurious `DeadlineExceeded`; raise it or
-set it to None in the ci profile rather than deleting tests), `derandomize`
-(fixed seed for reproducible runs), `verbosity`.
+limit, 200 ms outside CI; set it to None on slow machines rather than deleting tests),
+`derandomize`, `database`, `verbosity`
+(https://hypothesis.readthedocs.io/en/latest/reference/api.html).
 
 ### The example database
 
 Hypothesis records failing examples in `.hypothesis/` and retries them first
 on later runs — a cache that speeds up rediscovery, not a durable regression
 suite (entries can be dropped after test or version changes, and Hypothesis
-says not to rely on it for correctness). Cache it in CI (or commit it) for
-speed, and promote important counterexamples to explicit `@example(...)`
+says not to rely on it for correctness). Cache it in CI for speed (with a profile that
+names a database, see above), and promote important counterexamples to explicit `@example(...)`
 decorators — that is the permanent record — so they are visible in
 the test file.
 
@@ -137,7 +152,7 @@ coverage.
 
 | Tool | Strengths | Costs / caveats |
 | --- | --- | --- |
-| mutmut (https://github.com/boxed/mutmut) | Long-established, minimal setup, `mutmut run` / `mutmut results` workflow, pytest-first | Whole-repo runs slow on large suites; scope `paths_to_mutate` |
+| mutmut (https://github.com/boxed/mutmut) | Long-established, minimal setup, `mutmut run` / `mutmut results` workflow, pytest-first | Whole-repo runs slow on large suites; scope with `only_mutate` |
 | cosmic-ray (https://github.com/sixty-north/cosmic-ray) | Session files make long runs resumable; distributed execution | Most setup; overkill below a few tens of kLoC |
 | pytest-gremlins | Runs inside pytest as a plugin | Newest of the three; its popularity traces to a single showcase thread (https://www.reddit.com/r/Python/comments/1ruv4wx/showcase_pytestgremlins_v150_fast_mutation/) — verify maintenance and adoption before standardizing on it |
 
@@ -161,8 +176,12 @@ and a supply-chain exposure.
 
 ```toml
 [tool.mutmut]
-source_paths = ["src/mypkg/parser.py"]   # mutmut 3.x key; `do_not_mutate` skips generated code
+source_paths = ["src/"]                   # everything the tests import; mutmut copies only this
+only_mutate = ["src/mypkg/parser.py"]     # what gets mutated; `do_not_mutate` skips generated code
 ```
+
+   Naming the one file in `source_paths` instead ends in `ModuleNotFoundError` as soon
+   as it imports a sibling (`paths_to_mutate` was the mutmut 2 key).
 
 2. Triage survivors, one at a time:
    - Missing assertion → strengthen the test that covers the line.

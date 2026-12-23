@@ -20,8 +20,9 @@ at each project milestone rather than hard-coding a choice into team dogma.
 - **mypy** ([github.com/python/mypy](https://github.com/python/mypy)) — the
   reference implementation, written in Python (mypyc-compiled). Slowest of the
   field but the only one with a **plugin system**: Django (`django-stubs`) and
-  Pydantic (`pydantic.mypy`) ship plugins that understand metaprogramming no
-  stub-driven checker can. SQLAlchemy's plugin is deprecated and stops at mypy 1.10;
+  Pydantic (`pydantic.mypy`) ship plugins for metaprogramming that stubs cannot
+  describe, and any other library can. `pydantic.mypy` types constructor arguments as
+  `Any` unless `init_typed = true`. SQLAlchemy's plugin is deprecated and stops at mypy 1.10;
   SQLAlchemy 2.x models are typed natively and need none. Defining quirk: it skips
   unannotated function bodies unless `check_untyped_defs`/`strict` is set.
 - **pyright** ([github.com/microsoft/pyright](https://github.com/microsoft/pyright))
@@ -40,17 +41,22 @@ at each project milestone rather than hard-coding a choice into team dogma.
   Astral (Ruff, uv), Rust, formerly Red Knot, 1.x (1.5.0 as of 2026-12). Built around a formal
   "gradual guarantee": loosening or removing annotations in working code is designed never to
   introduce new errors elsewhere — a structural answer to the cascading-error
-  pain ratchet strategies exist to manage. No plugin system. Config in
-  `[tool.ty]` or `ty.toml`.
+  pain ratchet strategies exist to manage. No plugin system and none planned, but
+  since 1.0 (2026-12-01) built-in support for
+  [Pydantic](https://docs.astral.sh/ty/features/third-party/pydantic/) (lax and strict
+  mode, validators, discarded arguments; alias choices are a known gap),
+  [Django](https://docs.astral.sh/ty/features/third-party/django/) (needs django-stubs
+  >= 6.1.3; no reverse relations, no field names in queries or constructors) and attrs.
+  Config in `[tool.ty]` or `ty.toml`.
 - **Pyrefly** ([pyrefly.org](https://pyrefly.org/),
   [github.com/facebook/pyrefly](https://github.com/facebook/pyrefly)) — Meta,
   Rust, built for very large monorepos. Opposite philosophy to ty: aggressive
   inference on untyped code by default, plus a `suppress` command that
   bulk-inserts suppressions across legacy code so strictness can be enabled
-  immediately and debt cleaned up over time. Shipped experimental **Pydantic
-  integration** ([pyrefly.org/blog/pyrefly-pydantic](https://pyrefly.org/blog/pyrefly-pydantic))
-  — notable because no other stub-driven checker understands Pydantic models
-  without a plugin.
+  immediately and debt cleaned up over time. Built-in support, no plugin, for
+  [Pydantic v2](https://pyrefly.org/en/docs/pydantic/) and a subset of the
+  [Django ORM](https://pyrefly.org/en/docs/django/) (models, fields, basic
+  relationships; complex QuerySets are not covered).
 - **zuban** — solo-maintained Rust checker with a "mypy mode" that reads
   existing mypy config files as-is; interesting for drop-in speed experiments
   on mypy-configured repos, with the bus-factor caveat a solo project carries.
@@ -62,18 +68,19 @@ at each project milestone rather than hard-coding a choice into team dogma.
 | mypy | Python community | Reference impl., most mature (2.x since 2026-05; 2.0 flipped `local-partial-types`/`strict-bytes` on) | Django, Pydantic | Permissive — skips unannotated defs | `[tool.mypy]` / `mypy.ini` |
 | pyright | Microsoft | Mature, editor-dominant | None | Checks everything, strong inference | `[tool.pyright]` / `pyrightconfig.json` |
 | basedpyright | Community fork | Maintenance mode since 2026-11 | None | Stricter than pyright | `[tool.basedpyright]` |
-| ty | Astral | Stable 1.x (1.5.0, 2026-12), young | None | Gradual guarantee, lenient on untyped | `[tool.ty]` / `ty.toml` |
-| Pyrefly | Meta | Stable 1.x (1.5.3, 2026-12) | None | Aggressive inference + bulk suppress | `[tool.pyrefly]` / `pyrefly.toml` |
+| ty | Astral | Stable 1.x (1.5.0, 2026-12), young | None; Pydantic, Django, attrs built in | Gradual guarantee, lenient on untyped | `[tool.ty]` / `ty.toml` |
+| Pyrefly | Meta | Stable 1.x (1.5.3, 2026-12) | None; Pydantic, Django built in | Aggressive inference + bulk suppress | `[tool.pyrefly]` / `pyrefly.toml` |
 | zuban | Solo maintainer | Young | None (reads mypy config) | mypy-compatible mode | mypy config files |
 
 ## Decision guide
 
 | Situation | Recommendation |
 | --- | --- |
-| Django- or Pydantic-heavy codebase | mypy as the CI gate — the plugins are load-bearing; add pyright/Pylance in-editor |
+| Django-heavy codebase | mypy + django-stubs as the CI gate — the plugin covers reverse relations and queries, which the built-in support of ty and Pyrefly does not yet; add pyright/Pylance in-editor |
+| Pydantic-heavy, no Django | mypy + `pydantic.mypy`, ty or Pyrefly — run each once on the repo and compare the findings; pyright reports every coerced constructor argument |
 | New library, VS Code team | pyright `standard`, ratchet to `strict`; ship `py.typed` from day one |
 | Neovim / Helix / Emacs / Cursor editors | ty or Pyrefly; keep basedpyright where it already runs ([maintenance mode](https://github.com/DetachHead/basedpyright/issues/1916) since 2026-11) |
-| Already on uv + Ruff, no plugin-dependent stack | ty as the gate, pinned exactly; expect diagnostics to shift between minors |
+| Already on uv + Ruff, no Django plugin needs | ty as the gate, pinned exactly; expect diagnostics to shift between minors |
 | Multi-million-LOC monorepo | evaluate Pyrefly |
 | Existing mypy config, curious about speed | zuban's mypy mode as a low-cost experiment |
 | Publishing a library for external consumers | whatever you gate on, smoke-test the public API with both mypy **and** pyright — downstream users run both |
@@ -119,4 +126,5 @@ only as a deliberate, documented choice.
 - Practitioner trade-off thread — [discuss.python.org/t/mypy-vs-pyright-in-practice/75984](https://discuss.python.org/t/mypy-vs-pyright-in-practice/75984)
 - ty announcement — [astral.sh/blog/ty](https://astral.sh/blog/ty)
 - Pyrefly vs ty deep comparison — [blog.edward-li.com/tech/comparing-pyrefly-vs-ty/](https://blog.edward-li.com/tech/comparing-pyrefly-vs-ty/)
-- Pyrefly + Pydantic — [pyrefly.org/blog/pyrefly-pydantic](https://pyrefly.org/blog/pyrefly-pydantic)
+- ty third-party support — [docs.astral.sh/ty/features/third-party/](https://docs.astral.sh/ty/features/third-party/)
+- Pyrefly + Pydantic — [pyrefly.org/en/docs/pydantic/](https://pyrefly.org/en/docs/pydantic/)

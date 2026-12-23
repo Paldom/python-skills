@@ -80,6 +80,68 @@ def addopts_as_string(value: object) -> str:
     return ""
 
 
+def truthy(value: object) -> bool:
+    return str(value).strip().lower() in ("true", "1", "yes", "on")
+
+
+def ini_sections(path: Path) -> dict[str, dict[str, str]]:
+    parser = configparser.ConfigParser(interpolation=None, strict=False)
+    try:
+        parser.read_string(read_text(path))
+    except configparser.Error:
+        warn(str(path), "could not be parsed — its settings were not checked")
+    return {name: dict(parser[name]) for name in parser.sections()}
+
+
+def toml_table(path: Path) -> dict:
+    if tomllib is None:
+        return {}
+    try:
+        return tomllib.loads(read_text(path))
+    except tomllib.TOMLDecodeError as exc:
+        err(str(path), f"invalid TOML: {exc}")
+        return {}
+
+
+def coverage_source(root: Path, tool: dict) -> tuple[str, dict | None]:
+    """(file, its run/report tables) for the first source coverage.py reads, or None."""
+    rc, rc_toml = root / ".coveragerc", root / ".coveragerc.toml"
+    if rc.is_file():
+        return str(rc), ini_sections(rc)
+    if rc_toml.is_file() and tomllib is not None:
+        data = toml_table(rc_toml)
+        nested = data.get("tool", {})
+        return str(rc_toml), nested.get("coverage", data) if isinstance(nested, dict) else data
+    for name in ("setup.cfg", "tox.ini"):
+        path = root / name
+        if path.is_file() and re.search(r"^\[coverage:", read_text(path), re.MULTILINE):
+            return str(path), {
+                k.removeprefix("coverage:"): v for k, v in ini_sections(path).items()
+            }
+    cov = tool.get("coverage")
+    return str(root / "pyproject.toml"), cov if isinstance(cov, dict) else None
+
+
+def active_addopts(root: Path, pyproject_table: object) -> str:
+    """`addopts` from the one source pytest reads (first match wins)."""
+    for name in ("pytest.toml", ".pytest.toml"):
+        if (root / name).is_file():
+            table = toml_table(root / name).get("pytest", {})
+            return addopts_as_string(table.get("addopts")) if isinstance(table, dict) else ""
+    for name in ("pytest.ini", ".pytest.ini"):
+        if (root / name).is_file():
+            return ini_sections(root / name).get("pytest", {}).get("addopts", "")
+    if isinstance(pyproject_table, dict):  # native table, or the ini_options bridge inside it
+        table = pyproject_table.get("ini_options", pyproject_table)
+        return addopts_as_string(table.get("addopts")) if isinstance(table, dict) else ""
+    for name, section in (("tox.ini", "pytest"), ("setup.cfg", "tool:pytest")):
+        if (root / name).is_file():
+            table = ini_sections(root / name).get(section)
+            if table is not None:
+                return table.get("addopts", "")
+    return ""
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument(
@@ -175,13 +237,14 @@ def main() -> int:
             "[tool.pytest] native table (pytest >= 9.0) — SILENTLY ignored on older pytest; confirm with `pytest --version`, or use [tool.pytest.ini_options] if < 9 must work",
         )
 
-    if not (
+    pytest_configured = (
         pp_has_pytest
         or pytest_ini.is_file()
         or toml_configs
         or setup_cfg_has_pytest
         or tox_ini_has_pytest
-    ):
+    )
+    if not pytest_configured:
         warn(
             str(root),
             "no pytest configuration found in pyproject.toml, pytest.toml, pytest.ini, setup.cfg, or tox.ini — add [tool.pytest.ini_options] (or [tool.pytest] on pytest >= 9) with testpaths and strict flags",
@@ -206,71 +269,44 @@ def main() -> int:
                 f"{name} has a [coverage:*] section — it silently wins over [tool.coverage.*] in pyproject.toml; keep exactly one source",
             )
 
-    # --- key-level coverage checks (TOML-aware only) ---
-    if tomllib is not None and pp_has_coverage and isinstance(tool.get("coverage"), dict):
-        cov = tool["coverage"]
-        run = cov.get("run", {}) if isinstance(cov.get("run", {}), dict) else {}
-        report = cov.get("report", {}) if isinstance(cov.get("report", {}), dict) else {}
-
-        if run.get("branch") is not True:
+    # --- key-level checks on the coverage source that is in effect ---
+    where, cov = coverage_source(root, tool if pp_has_coverage else {})
+    if cov is not None:
+        run, report = (
+            cov.get(k) if isinstance(cov.get(k), dict) else {} for k in ("run", "report")
+        )
+        addopts = active_addopts(root, pp_pytest_tbl)
+        if not truthy(run.get("branch")) and "--cov-branch" not in addopts:
             warn(
-                str(pyproject),
-                "[tool.coverage.run] branch is not true — line-only coverage overstates; set branch = true",
+                where,
+                "[run] branch is not true — line-only coverage overstates; set branch = true",
             )
-        if run.get("parallel") is True and run.get("relative_files") is not True:
+        if truthy(run.get("parallel")) and not truthy(run.get("relative_files")):
             warn(
-                str(pyproject),
-                "[tool.coverage.run] parallel = true without relative_files = true — combining data across paths/runners will mismatch files",
+                where,
+                "[run] parallel = true without relative_files = true — combining data across paths/runners will mismatch files",
             )
 
-        ini = pp_pytest_tbl.get("ini_options", {}) if isinstance(pp_pytest_tbl, dict) else {}
-        if not ini and isinstance(pp_pytest_tbl, dict):
-            ini = pp_pytest_tbl  # native [tool.pytest] (pytest >= 9) carries addopts itself
-        addopts = addopts_as_string(ini.get("addopts", "")) if isinstance(ini, dict) else ""
-        has_gate = "fail_under" in report or "--cov-fail-under" in addopts
         flag = re.search(r"--cov-fail-under[=\s]+(\d+(?:\.\d+)?)", addopts)
-        threshold = float(flag.group(1)) if flag else report.get("fail_under")
-        if threshold == 0:
-            source = "--cov-fail-under in addopts" if flag else "[tool.coverage.report] fail_under"
-            err(str(pyproject), f"{source} = 0 can never fail - set 80-90")
-        if not has_gate:
+        threshold = flag.group(1) if flag else report.get("fail_under")
+        if threshold in (None, ""):
             warn(
-                str(pyproject),
-                "no coverage gate found — set fail_under under [tool.coverage.report] (80-90), then prove it trips with a non-zero exit",
+                where,
+                "no coverage gate found — set fail_under under [report] (80-90), then prove it trips with a non-zero exit",
             )
-        if "--cov" in addopts.split() or "--cov=" in addopts:
+        elif re.fullmatch(r"0*\.?0+", str(threshold)):
+            source = "--cov-fail-under in addopts" if flag else "[report] fail_under"
+            err(where, f"{source} = 0 can never fail - set 80-90")
+        if re.search(r"--cov(?![\w-])", addopts):
             info(
-                str(pyproject),
+                where,
                 "--cov baked into pytest addopts — every run (incl. single-test debugging) pays coverage overhead; --no-cov disables per run",
             )
-
-    # --- .coveragerc as the only coverage source: same key checks, INI syntax ---
-    if coveragerc.is_file() and not pp_has_coverage:
-        rc = configparser.ConfigParser(interpolation=None, strict=False)
-        try:
-            rc.read_string(read_text(coveragerc))
-        except configparser.Error:
-            warn(str(coveragerc), ".coveragerc could not be parsed — coverage settings not checked")
-        else:
-            if rc.get("run", "branch", fallback="").strip().lower() not in (
-                "true",
-                "1",
-                "yes",
-                "on",
-            ):
-                warn(
-                    str(coveragerc),
-                    "[run] branch is not true — line-only coverage overstates; set branch = True",
-                )
-            ini_text = read_text(pytest_ini) if pytest_ini.is_file() else ""
-            threshold = rc.get("report", "fail_under", fallback="").strip()
-            if re.fullmatch(r"0*\.?0+", threshold):
-                err(str(coveragerc), "[report] fail_under = 0 can never fail - set 80-90")
-            elif not threshold and "--cov-fail-under" not in ini_text + pp_text:
-                warn(
-                    str(coveragerc),
-                    "no coverage gate found — set fail_under under [report] (80-90), then prove it trips with a non-zero exit",
-                )
+    elif pytest_configured and not pp_has_coverage:
+        warn(
+            str(root),
+            "pytest is configured but coverage is not — nothing measures or gates it; add [tool.coverage.run] and [tool.coverage.report] if coverage is wanted",
+        )
 
     for line in errors + warnings + infos:
         print(line, file=sys.stderr)

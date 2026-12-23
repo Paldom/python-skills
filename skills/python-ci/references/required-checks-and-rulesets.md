@@ -17,10 +17,11 @@ GitHub binds a required status check to a **static context name** like
    The rule still expects them → every PR stalls on "waiting for status to be
    reported". Nothing in the UI tells you why.
 2. **Job rename**: same failure, one job at a time.
-3. **Skipped counts as success**: a required job skipped by a path filter or a
-   misconfigured `if:` satisfies the rule *without running anything* — GitHub
-   treats required checks as met when they are "successful", "skipped", or
-   "neutral". "Skippable checks aren't really required."
+3. **A skipped job counts as success**: a required job skipped by its `if:` satisfies
+   the rule *without running anything* — GitHub treats required checks as met when
+   they are "successful", "skipped", or "neutral". A *workflow* skipped by `paths:`,
+   `branches:` or `[skip ci]` is the opposite: its checks stay "Pending" and block the
+   merge.
 
 Also: duplicate job names across different workflow files make the context
 ambiguous and can block merges even when everything passed. Keep job names unique
@@ -73,7 +74,13 @@ otherwise.
 
 ## gh api recipes
 
-Classic protection (idempotent PUT — note the API requires all four fields):
+Both recipes change a live repository. Read what is there first
+(`gh api repos/{owner}/{repo}/branches/main/protection`,
+`gh api repos/{owner}/{repo}/rulesets`): the classic PUT replaces the whole protection,
+so linear-history, conversation-resolution or push restrictions it does not repeat are
+gone.
+
+Classic protection (note the API requires all four fields):
 
 ```bash
 # --field sends strings; nested objects need a JSON body (--input).

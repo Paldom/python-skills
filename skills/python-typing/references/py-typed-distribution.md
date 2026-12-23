@@ -36,8 +36,8 @@ Per the [typing spec's distribution section](https://typing.python.org/en/latest
    for code that can't carry inline annotations: C extensions, generated code.
 3. **A separate stub-only package** named `<library>-stubs` on PyPI —
    decouples stub releases from the runtime package (typeshed's naming
-   convention). Layout: `mypackage-stubs/` containing `py.typed`,
-   `__init__.pyi`, `core.pyi`.
+   convention). Layout: `mypackage-stubs/` containing `__init__.pyi` and `core.pyi`;
+   it needs no `py.typed`, the `-stubs` suffix is the signal.
 
 Prefer option 1 unless the source physically can't carry annotations.
 
@@ -122,7 +122,9 @@ no change in your code.
   [this Python Discourse thread](https://discuss.python.org/t/type-hinted-single-file-modules-empty-optional-stubs-but-for-py-typed-and-pep-561/107422);
   it works with mypy, but its handling by pyright and newer checkers is
   unconfirmed. Prefer the package refactor.
-- **Namespace packages**: each distributed portion needs its own `py.typed`.
+- **Namespace packages**: each distributed portion needs its own `py.typed`, inside the
+  submodule (`acme/tool/py.typed`), never in the shared `acme/`. Check it with
+  `--package acme.tool`.
 - **Partial typing**: a package that is only partly annotated may still ship
   `py.typed`; consumers then see your real annotations where present and
   inferred/`Any` elsewhere. Shipping it early is better than waiting for

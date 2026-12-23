@@ -95,19 +95,21 @@ Announcement: <https://github.blog/changelog/2025-07-01-dependabot-supports-conf
 
 ## Known cooldown bugs
 
-- **Latest-release-only evaluation** — the filter has been observed to evaluate only
+- **Latest-release-only evaluation** — the filter was observed to evaluate only
   the newest release: if that one is inside the cooldown window, Dependabot proposes
   nothing at all, instead of falling back to an older release that satisfies the
   window. Frequently-released dependencies can be wedged for months.
   [dependabot-core #14234](https://github.com/dependabot/dependabot-core/issues/14234),
-  [#14579](https://github.com/dependabot/dependabot-core/issues/14579) (#14579 was
-  closed with a fix for github-actions; verify current behavior for your ecosystem).
+  [#14579](https://github.com/dependabot/dependabot-core/issues/14579). Fixed for
+  github-actions in April 2026
+  ([#14621](https://github.com/dependabot/dependabot-core/pull/14621)); the same fix is
+  not confirmed for pip/uv.
   Detection: a dependency that stays stale across several green Dependabot runs.
-- **No transitive coverage (confirmed for npm)** — cooldown does not apply to
-  transitive npm dependencies at all
-  ([dependabot-core #14683](https://github.com/dependabot/dependabot-core/issues/14683),
-  maintainer-confirmed). Whether the pip/uv updaters share the gap is unverified —
-  assume cooldown covers direct dependencies only, and rely on lockfile auditing
+- **No proven transitive coverage** — for npm, cooldown ignored transitive
+  dependencies ([dependabot-core #14683](https://github.com/dependabot/dependabot-core/issues/14683))
+  until [#15485](https://github.com/dependabot/dependabot-core/pull/15485) (August 2026,
+  JavaScript package managers only). Whether the pip/uv updaters share the gap is
+  unverified — assume cooldown covers direct dependencies only, and rely on lockfile auditing
   (pip-audit/osv-scanner) for transitives.
 
 ## Grouping and noise tuning
@@ -163,14 +165,14 @@ SHA-pinning unless disabled via `packageRules`. If the repo pins actions by SHA
 
 ## Interplay with uv exclude-newer
 
-`[tool.uv] exclude-newer` (settled form: an RFC 3339 timestamp; recent uv releases
-also accept relative windows like `"7 days"` — verify with `uv lock`) makes the
-*resolver* ignore anything published after the cutoff. It guards every `uv lock` /
+`[tool.uv] exclude-newer` (a relative window such as `"7 days"`, or a fixed RFC 3339
+timestamp that someone has to keep moving) makes the *resolver* ignore anything published after the cutoff. It guards every `uv lock` /
 `uv sync --upgrade` run, including ones a coding agent triggers on a laptop — which
 Dependabot's cooldown cannot see. Run both:
 
 - `exclude-newer` → freshness floor for all local/CI resolution; delays security
-  fixes too, so keep the window short (3–7 days) or bump the timestamp routinely.
+  fixes too, so keep the window short (3–7 days); let one package through with
+  `exclude-newer-package`.
 - Dependabot cooldown → freshness floor for bot PRs; advisories bypass it.
 
 Docs: <https://docs.astral.sh/uv/reference/settings/#exclude-newer>

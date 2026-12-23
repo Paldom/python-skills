@@ -91,6 +91,37 @@
         "moves any coverage gate to the combine job instead of per-leg enforcement",
         "notes that coverage.py settings such as relative_files belong in the repo's coverage config, not the workflow YAML"
       ]
+    },
+    {
+      "type": "quality",
+      "prompt": "github actions for this package: run the tests on every python version we support",
+      "files": {
+        "pyproject.toml": "[build-system]\nrequires = [\"hatchling\"]\nbuild-backend = \"hatchling.build\"\n\n[project]\nname = \"tiny-slug\"\nversion = \"0.1.0\"\nrequires-python = \">=3.11\"\ndependencies = []\n\n[dependency-groups]\ndev = [\"pytest>=8\"]\n",
+        "src/tiny_slug/__init__.py": "def slugify(title: str) -> str:\n    return \"-\".join(title.lower().split())\n",
+        "tests/test_slug.py": "from tiny_slug import slugify\n\n\ndef test_slug() -> None:\n    assert slugify(\"A b\") == \"a-b\"\n"
+      },
+      "checks": [
+        {
+          "command": [
+            "python3",
+            "-c",
+            "import glob,re,sys;t='\\n'.join(l.split(' #')[0] for f in glob.glob('.github/workflows/*.y*ml') for l in open(f).read().splitlines() if not l.lstrip().startswith('#'));v=set(re.findall(r'[\\x22\\x27](3\\.\\d+)[\\x22\\x27]',t));sys.exit(0 if {'3.11','3.12','3.13','3.14','3.15'}<=v and '3.10' not in v else 1)"
+          ]
+        },
+        {
+          "command": [
+            "python3",
+            "-c",
+            "import glob,sys;t='\\n'.join(open(f).read() for f in glob.glob('.github/workflows/*.y*ml'));sys.exit(0 if t.count('persist-credentials: false')>=t.count('actions/checkout@')>0 else 1)"
+          ]
+        }
+      ],
+      "expected_behavior": [
+        "the matrix holds every released version from the requires-python floor up to the current stable Python, and none that is end-of-life",
+        "version strings are quoted",
+        "checkouts do not leave the job token behind for later steps",
+        "one aggregator job stands for the whole matrix as the required check"
+      ]
     }
   ]
 }

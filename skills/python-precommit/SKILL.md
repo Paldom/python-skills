@@ -251,11 +251,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with: { python-version: "3.12" }
       - run: python -m pip install pre-commit==4.7.0   # match your uv.lock version
       - run: pre-commit run --all-files --show-diff-on-failure
 ```
+
+This runs the commit-stage hooks only. mypy and pytest from step 5 need a CI job of
+their own (python-ci), or `uv sync` plus
+`pre-commit run --all-files --hook-stage pre-push` here.
 
 Because CI runs the identical `.pre-commit-config.yaml`, hook revs cannot
 drift between local and CI. What still drifts: the hook `rev` vs the same
@@ -340,6 +345,13 @@ that were configured but never installed. It never modifies anything.
 - **commit-msg / pre-push hooks configured but never firing** → that hook type
   was never installed. `default_install_hook_types` or
   `pre-commit install --hook-type commit-msg --hook-type pre-push`.
+- **Ruff and prettier run again on `git push`, and a commit prints a second list of
+  "Skipped" lines** → a hook without `stages` runs at every installed stage. On push
+  that is a second net for a commit made with `--no-verify`; to run them once, set
+  `default_stages: [pre-commit]` at the top of the config.
+- **`taplo-lint` fails with "failed to load schema catalog"** → the hook's default
+  arguments load a catalog taplo 0.9.3 can no longer parse; pass
+  `args: ["--no-schema"]` and leave schemas to validate-pyproject.
 - **New contributor has no hooks at all** → per-clone install, by design.
   Document it; rely on the CI mirror as backstop.
 - **Everyone bypasses with `--no-verify`** → the hooks are too slow or too
@@ -362,7 +374,7 @@ that were configured but never installed. It never modifies anything.
 - **prek** ([github.com/j178/prek](https://github.com/j178/prek)) — Rust,
   uv-powered, drop-in reader of the same `.pre-commit-config.yaml`, faster
   installs/updates (community-reported) and native monorepo support; newer and
-  less battle-tested (0.5.x as of 2026-09). Renamed commands: `install-hooks` →
+  less battle-tested (0.6.x as of 2026-12). Renamed commands: `install-hooks` →
   `prepare-hooks`, `autoupdate` → `update`, `SKIP` → `PREK_SKIP`; prek-only config
   extensions can trip auditors that expect pure pre-commit YAML. Reasonable to offer when speed or monorepos hurt;
   `uv add --dev prek && uv run prek install`.

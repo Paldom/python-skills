@@ -1,6 +1,6 @@
 # import-linter contracts
 
-Checked with import-linter 2.17 (2026-12-16). Configuration lives in
+Checked with import-linter 2.18 (2026-12-17). Configuration lives in
 `[tool.importlinter]` in `pyproject.toml` (or `.importlinter` / `setup.cfg`); keep one.
 
 **Contents:** [Setup](#setup) · [Contract types](#contract-types) ·

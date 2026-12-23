@@ -7,6 +7,68 @@ versioning: [SemVer](https://semver.org) on the plugin manifest
 
 ## [Unreleased]
 
+Every recipe in the packaging, typing, testing, release, CI, pre-commit and supply-chain
+skills was run on small test projects with the current tools, and every version claim was
+checked again. This fixes what did not work.
+
+### Added
+- `python-ci`: GitHub's workflow lockfile (`gh actions-lock`, generally available since
+  2026-10-28) as the alternative to SHA pins, with what it does not cover; `cache-mode`;
+  why `pull_request_target` workflows stopped running in public repositories on
+  2026-12-02; pin uv itself, which `setup-uv` otherwise installs at the latest version.
+- `python-typing`: ty (since 1.0) and Pyrefly understand Pydantic and much of Django without
+  a plugin, with their known gaps; `pydantic.mypy` checks no constructor arguments unless
+  `init_typed` is on; django-stubs caps the mypy version.
+- `python-testing`: coverage under tox and nox (0% until it is measured by import name),
+  per-test contexts on Python 3.14+.
+- `python-release`: the publish workflow compares the tag with the package version.
+- A graded quality case each for `python-ci`, `python-packaging`, `python-testing` and
+  `python-supply-chain`, and regression tests for every checker fix below.
+
+### Changed
+- Python 3.15 is out and 3.10 is end-of-life: version matrices and examples are 3.11 to 3.15.
+- `python-release` stops before the tag is pushed and asks, because PyPI never accepts a
+  version number twice.
+- `python-release`: no `skip-existing` on the PyPI job. It turned "this version already
+  exists with other files" into a green run that shipped nothing; re-running the failed job
+  is safe without it.
+- `python-supply-chain` uses `actions/attest`; `actions/attest-sbom` is deprecated.
+- README: who it is for, what each skill gives you, what is measured and what is not.
+
+### Fixed
+- `python-testing`: the version loop followed by `coverage combine` ended in "No data to
+  combine", because pytest-cov writes one `.coverage` per run; each leg now gets its own
+  file. The mutmut setup for one module broke that module's imports; it uses `only_mutate`.
+  pytest-xdist needs no `parallel` setting, `coverage run -m pytest -n` is what reports 0%.
+  Hypothesis keeps no example database on CI unless the profile names one.
+- `python-packaging`: importing a pip-compiled `requirements.txt` published every transitive
+  pin as a requirement; `migrate-to-uv` switched the build backend in the step that says to
+  switch it last; `uv_build` does not find a flat layout by itself.
+- `python-precommit`: the `taplo-lint` hook fails on every file with its default arguments;
+  the yamllint config ignored nothing and failed ordinary workflows; the CI mirror runs
+  only the commit-stage hooks, so types and tests need their own job.
+- `python-release`: `uv publish --index` works with `explicit = true` indexes and creates no
+  attestations.
+- `python-typing`: the list of flags in mypy's `strict`; the `tests.*` override matches only
+  when `tests/` is a package; stub-only packages need no `py.typed`.
+- `python-ci`: a workflow skipped by a path filter blocks the merge, only a skipped *job*
+  counts as success; the classic branch-protection call replaces existing protection.
+- `check_workflows.py` missed `pull_request_target` in `on: [...]`, unquoted versions in a
+  `python:` axis or a multi-line list, pins in composite actions and `write-all`; it warned
+  about a missing `merge_group` that was there; it accepts locked workflows.
+- `check_release_setup.py` took a job or concurrency group named `release` for a release
+  trigger, reported text in comments as errors, and crashed on malformed project files.
+- `check_supply_chain.py` counted commented-out scanners and Dependabot entries, and did not
+  know `pylock.toml` or `uv.toml`.
+- `check_test_config.py` judged only `pyproject.toml` and `.coveragerc`; it now reads
+  whichever file coverage and pytest use, and says when nothing measures coverage.
+- `check_precommit_config.py` ignored `default_stages`; `check_py_typed.py` failed on
+  namespace packages; `check_wheel.py` failed in workspaces and next to hidden worktrees.
+
+### Security
+- Every printed workflow sets `persist-credentials: false` on checkouts that do not push, so
+  later steps cannot read the job token. zizmor failed the shipped templates without it.
+
 ## [0.6.0] - 2026-12-23
 
 AI-written code now gets in only when it is good. In 0.5.0 the hooks gave feedback but did

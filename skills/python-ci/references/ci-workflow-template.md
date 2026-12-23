@@ -14,7 +14,8 @@ Every `uses:` below is written `owner/action@<pin-sha>  # vX.Y.Z`. Before
 committing, replace each `<pin-sha>` with the full 40-character commit SHA of the
 release you chose (see [Resolving SHAs](#resolving-shas-for-pins)) and put the real
 version in the comment. Do not commit tags (`@v4`) — mutable tags are the
-supply-chain hole SHA pinning closes. Adjust the matrix to the repo's
+supply-chain hole SHA pinning closes (unless GitHub's workflow lockfile pins them, see
+[workflow-hardening.md](workflow-hardening.md)). Adjust the matrix to the repo's
 `requires-python`, and the tool commands to what `pyproject.toml` actually
 configures.
 
@@ -45,6 +46,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@<pin-sha>  # vX.Y.Z
+        with:
+          persist-credentials: false
       - uses: astral-sh/setup-uv@<pin-sha>  # vX.Y.Z
         with:
           enable-cache: true
@@ -57,6 +60,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@<pin-sha>  # vX.Y.Z
+        with:
+          persist-credentials: false
       - uses: astral-sh/setup-uv@<pin-sha>  # vX.Y.Z
         with:
           enable-cache: true
@@ -72,9 +77,11 @@ jobs:
       fail-fast: false
       matrix:
         # QUOTED strings. Unquoted 3.10 is YAML for the float 3.1.
-        python-version: ['3.11', '3.12', '3.13', '3.14']   # = requires-python; 3.10 EOL 2026-10
+        python-version: ['3.11', '3.12', '3.13', '3.14', '3.15']   # = requires-python
     steps:
       - uses: actions/checkout@<pin-sha>  # vX.Y.Z
+        with:
+          persist-credentials: false
       - uses: astral-sh/setup-uv@<pin-sha>  # vX.Y.Z
         with:
           python-version: ${{ matrix.python-version }}
@@ -101,6 +108,8 @@ jobs:
     needs: [test]
     steps:
       - uses: actions/checkout@<pin-sha>  # vX.Y.Z
+        with:
+          persist-credentials: false
       - uses: astral-sh/setup-uv@<pin-sha>  # vX.Y.Z
         with:
           enable-cache: true
@@ -140,7 +149,7 @@ Notes:
   If some are (path filters, conditional jobs), drop `skipped` and use the
   [path-filtered variant](#variant-path-filtered-jobs-and-the-aggregator).
 - No-uv fallback: replace setup-uv with `actions/setup-python` (`cache: pip`),
-  `pip install -e '.[dev]'`, and drop the `uv run` prefixes. Same shape otherwise.
+  `pip install -e . --group dev` (pip >= 25.1), and drop the `uv run` prefixes. Same shape otherwise.
 - `--output-format=github` makes ruff findings appear as inline PR annotations.
 
 ## Resolving SHAs for pins
@@ -154,7 +163,7 @@ git ls-remote https://github.com/astral-sh/setup-uv 'refs/tags/v10*'
 gh api repos/actions/checkout/git/ref/tags/v7.0.1 --jq '.object | .type + " " + .sha'
 ```
 
-Keep the human-readable version as a trailing comment (`# v4.2.2`): update
+Keep the human-readable version as a trailing comment (`# v7.0.1`): update
 tooling uses it to know what the SHA means, and reviewers can audit bumps.
 Trade-off to know: Dependabot *version updates* can still bump SHA-pinned actions
 (keeping the comment in sync), but Dependabot *alerts* historically only fired for
@@ -165,6 +174,10 @@ python-supply-chain skill owns the Dependabot side.
 
 - `astral-sh/setup-uv` with a `python-version` input installs the interpreter too;
   a separate `actions/setup-python` step is unnecessary.
+- The uv version itself comes from the `version:` input, else `required-version` in
+  `[tool.uv]` / `uv.toml`, else **latest** — the one unpinned tool in a workflow whose
+  every action is pinned. Set `required-version = ">=0.14,<0.15"` once in
+  `pyproject.toml`; laptops then follow the same rule.
 - `enable-cache: true` caches uv's download cache keyed off the lockfile;
   `uv sync --locked` then rebuilds the venv in seconds and **fails if
   `uv.lock` is out of date with `pyproject.toml`** — the correct CI behavior.
@@ -242,6 +255,8 @@ because the aggregator is the check):
       packages: ${{ steps.emit.outputs.packages }}
     steps:
       - uses: actions/checkout@<pin-sha>  # vX.Y.Z
+        with:
+          persist-credentials: false
       - id: emit
         run: echo "packages=$(python3 -c 'import tomllib,json;print(json.dumps(tomllib.load(open("pyproject.toml","rb"))["tool"]["uv"]["workspace"]["members"]))')" >> "$GITHUB_OUTPUT"
 

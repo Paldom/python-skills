@@ -80,18 +80,22 @@ concurrency:
   feedback when lint passes). Parallel is the safer default for small suites.
 - **Environment**: `astral-sh/setup-uv` with `enable-cache: true` and a
   `python-version: ${{ matrix.python-version }}` input — no separate
-  `actions/setup-python` needed. Install with `uv sync --locked --group dev`, run
+  `actions/setup-python` needed. It installs the *latest* uv unless
+  `[tool.uv] required-version` (or its `version:` input) says otherwise; uv breaks in
+  minor releases, so set one. Install with `uv sync --locked --group dev`, run
   tools with `uv run <tool>`. (No uv? `actions/setup-python@v7` with `cache: pip`
   plus `pip install -e . --group dev` (pip >= 25.1 reads PEP 735 groups) and direct tool commands is the fallback; state it
   once and move on.)
 - **Matrix**: every version in `requires-python`, quoted — `['3.11', '3.12',
-  '3.13', '3.14']` (3.10 reaches EOL 2026-10; 3.15 ships 2026-10-01). Unquoted `3.10` is YAML for the float `3.1`. Decision rule for
+  '3.13', '3.14', '3.15']` (3.15 is out since 2026-10-09; 3.10 is end-of-life since
+  2026-10-01). Unquoted `3.10` is YAML for the float `3.1`. Decision rule for
   `fail-fast`: `false` when you want full cross-version signal (default here),
   `true` only for quick PR loops where first-failure is enough. OS axis only if the
   package does platform-dependent work; each axis multiplies billed minutes
   (hard cap 256 jobs per workflow run).
 - Pin every action to a full commit SHA (step 6) from the first draft, not as a
-  later pass.
+  later pass, and give every `actions/checkout` `persist-credentials: false` unless the
+  job pushes — zizmor fails the gate without it (`artipacked`).
 
 ### 3. Wire coverage through the matrix (workflow side only)
 
@@ -145,9 +149,12 @@ the required-checks picker after they have reported at least once.
 
 Prefer **rulesets** (layerable, target tags too, org-level, "Evaluate" preview
 mode, fine-grained bypass actors); classic branch protection is fine for a single
-simple repo. Configure via API to avoid drift — classic:
+simple repo. Configure via API to avoid drift. This changes a live repository: the PUT
+**replaces** whatever protection is there, so read it first and carry over what the user
+wants to keep. Classic:
 
 ```bash
+gh api repos/{owner}/{repo}/branches/main/protection   # what is there now (404 = nothing)
 # --field/-F send strings (and coerce bools/ints), never nested objects — give the
 # API a JSON body instead.
 gh api repos/{owner}/{repo}/branches/main/protection --method PUT --input - <<'JSON'
@@ -189,6 +196,10 @@ Details, rationale, and incident history: [references/workflow-hardening.md](ref
   note `astral-sh/setup-uv` deleted its floating major/minor tags at 8.0.0, so
   `@v10` does not resolve at all — only full versions or SHAs do;
   update tooling and humans both key off it.
+- **Or lock them**: GitHub's workflow lockfile (`gh actions-lock`, generally available
+  since 2026-10-28) also pins transitive actions and keeps readable tags in the YAML;
+  GitHub recommends it over SHA pins. It needs a `gh` extension, so offer it, do not
+  install it unasked. The checker accepts either; limits in the reference.
 - **Minimal `GITHUB_TOKEN`**: workflow-level `permissions: contents: read`,
   job-level additions only where needed. Never rely on the repo-wide default.
 - **Static-analyze the workflows** with zizmor (template injection, dangerous
@@ -202,10 +213,10 @@ Details, rationale, and incident history: [references/workflow-hardening.md](ref
   pin deliberately. actionlint (PyPI: `actionlint-py`, pin the release you
   verify) additionally catches structural/syntax errors a formatter won't.
 - **Trust boundaries**: avoid `pull_request_target` unless you fully understand
-  it — combined with checkout of PR code or cache read/write it is a live secret
-  exfiltration and cache-poisoning vector. Actions caches are shared per-repo
-  namespace: never cache secrets, and treat fork-PR-writable caches as untrusted
-  input to later trusted jobs.
+  it (public repositories block it by default since 2026-12-02) — combined with
+  checkout of PR code or cache read/write it is a live secret exfiltration and
+  cache-poisoning vector. Actions caches are shared per-repo namespace: never cache
+  secrets, and treat fork-PR-writable caches as untrusted input to later trusted jobs.
 - Run `scripts/check_workflows.py` (below) to catch regressions in all of the
   above deterministically.
 
@@ -214,6 +225,7 @@ Details, rationale, and incident history: [references/workflow-hardening.md](ref
 ```bash
 python3 "${CLAUDE_SKILL_DIR}/scripts/check_workflows.py" --repo .        # unpinned actions, float versions, missing if: always(), ...
 uvx zizmor==1.33.1 .github/workflows/               # security findings
+# Publishes a branch and a PR: ask first unless the user wanted that.
 git switch -c ci-setup && git push -u origin ci-setup
 gh pr create --fill && gh pr checks --watch        # every job green, aggregator reports
 ```
@@ -226,7 +238,7 @@ rules, and — if a merge queue is on — that a queued PR actually merges.
 - `.github/workflows/ci.yml`: lint + typecheck + test-matrix + (coverage) +
   `all-checks-passed`, triggers include `pull_request` and `merge_group`,
   workflow-level `permissions: contents: read`, concurrency cancellation for PRs,
-  every action SHA-pinned with a version comment, quoted matrix versions,
+  every action SHA-pinned with a version comment (or locked), quoted matrix versions,
   `uv sync --locked`.
 - Branch ruleset (or classic protection) on `main` requiring only
   `all-checks-passed`, admins included, stale-review dismissal on.
@@ -249,6 +261,7 @@ rules, and — if a merge queue is on — that a queued PR actually merges.
 | CI passes after an agent's PR, gate is weaker | Review workflow diffs for `\|\| true`, deleted steps, loosened triggers, edited thresholds. Server-side required checks + admin enforcement are the only layer a local agent cannot self-modify around; CODEOWNERS on `.github/` (supply-chain skill) adds review. |
 | Workflow didn't trigger after a bot push/tag | A push or tag made with the default `GITHUB_TOKEN` starts no workflow, and a PR it opens gets runs that wait for approval — unattended chaining needs a GitHub App token or PAT (python-release territory). |
 | Format check fails right after a Ruff release | Tool versions must come from the lockfile (`uv sync --locked`), so CI and local runs use identical versions — never `pip install ruff` unpinned in a workflow step. |
+| A labeler or PR-comment workflow stopped running in December 2026 | Public repositories block `pull_request_target` by default. Move it to `pull_request`, or allow that one workflow file under Settings → Actions → Policies after checking it never runs PR code. |
 | Cache poisoning via fork PRs | `pull_request_target` + cache write is an escalation path. Since 2026-06-26 untrusted triggers (`pull_request_target`, `issue_comment`, fork `workflow_run`) get a read-only cache token for default-branch scopes — treat that as the floor and still design as if fork-writable caches are hostile. |
 
 ## Bundled resources

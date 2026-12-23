@@ -100,6 +100,30 @@ def test_aggregator_must_test_every_result() -> None:
     assert run(f"if: {weak}\n        run: exit 1") == 1, "a cancelled lint passes"
 
 
+def test_workflow_triggers_and_pins() -> None:
+    script = "python-ci/scripts/check_workflows.py"
+    lock = ".github/workflows/actions.lock"
+
+    def run(on: str, step: str = "run: echo", extra: dict[str, str] | None = None) -> str:
+        text = f"{on}\npermissions:\n  contents: read\njobs:\n  a:\n    steps:\n      - {step}\n"
+        files = {".github/workflows/w.yml": text, **(extra or {})}
+        return check(script, files, "--repo", "{tmp}", "--require-merge-group")[1]
+
+    for on in ("on: pull_request_target", "on: [push, pull_request_target]"):
+        assert "W002" in run(on), on
+    assert "W002" not in run("on: push  # never pull_request_target")
+    assert "W003" not in run("on: [push, merge_group]")
+    assert "E001" in run("on: push", "{uses: actions/checkout@v4}"), "a flow mapping"
+    composite = "runs:\n  steps:\n    - uses: actions/cache@v6\n"
+    assert "E001" in run("on: push", extra={".github/actions/x/action.yml": composite})
+    entry = "workflows:\n    '.github/workflows/{}':\n        - 'actions/checkout@v7.0.1'\n"
+    step = "uses: actions/checkout@v7.0.1"
+    assert "E001" not in run("on: push", step, {lock: entry.format("w.yml")}), "GitHub's lockfile"
+    assert "E001" in run("on: push", step, {lock: entry.format("other.yml")}), "not onboarded"
+    axis = "on: push\njobs:\n  a:\n    strategy:\n      matrix:\n        python: ['3.9',\n          3.10]\n"
+    assert "E002" in check(script, {".github/workflows/w.yml": axis}, "--repo", "{tmp}")[1]
+
+
 def test_ruff_floor() -> None:
     skill = (ROOT / "skills/python-lint/SKILL.md").read_text(encoding="utf-8")
     profile = re.search(r"```toml\n(\[tool\.ruff\]\n.*?)```", skill, re.S).group(1)
@@ -195,6 +219,54 @@ def test_release_order_and_oidc() -> None:
     assert not mod.publish_job_has_oidc(wide), "four-space indent, permission on another job"
 
 
+def test_release_trigger_is_read_from_the_on_block() -> None:
+    def run(head: str, job: str = "publish") -> str:
+        body = f"jobs:\n  {job}:\n    permissions:\n      id-token: write\n    steps:\n      - run: uv publish\n"
+        files = {
+            "pyproject.toml": '[project]\nname = "x"\nversion = "1.0"\n',
+            ".github/workflows/publish.yml": head + body,
+        }
+        return check("python-release/scripts/check_release_setup.py", files, "--repo", "{tmp}")[1]
+
+    main = "on:\n  push:\n    branches: [main]\nconcurrency:\n  group: release\n"
+    assert "WARN tag-trigger" in run(main, "release"), "a job name is no trigger"
+    assert "OK tag-trigger" in run("on: [release]\n")
+    noted = "# no PYPI_API_TOKEN, never pull_request_target\non:\n  push:\n    tags: ['v*']\n"
+    out = run(noted)
+    assert "legacy-token" not in out and "dangerous-trigger" not in out, "comments"
+    odd = check(
+        "python-release/scripts/check_release_setup.py",
+        {"pyproject.toml": 'project = "x"\n'},
+        "--repo",
+        "{tmp}",
+    )
+    assert odd[0] == 1 and "Traceback" not in odd[1], odd
+
+
+def test_commented_out_controls_do_not_count() -> None:
+    script = "python-supply-chain/scripts/check_supply_chain.py"
+    files = {
+        ".github/dependabot.yml": "version: 2\nupdates:\n#  - package-ecosystem: uv\n",
+        ".github/workflows/s.yml": "jobs:\n  a:\n    steps:\n    # - uses: gitleaks/gitleaks-action@v3\n",
+        "pylock.toml": "",
+    }
+    out = check(script, files, "--root", "{tmp}")[1]
+    assert "FAIL dependabot-python" in out and "WARN secret-scan-ci" in out, out
+    assert "PASS lockfile: pylock.toml" in out, out
+
+
+def test_default_stages_need_an_installed_hook_type() -> None:
+    script = "python-precommit/scripts/check_precommit_config.py"
+    repos = "repos:\n  - repo: local\n    hooks:\n      - id: x\n"
+
+    def run(head: str) -> int:
+        return check(script, {".pre-commit-config.yaml": head + repos}, "--strict")[0]
+
+    assert run("default_stages: [pre-push]\n") == 1
+    assert run("default_stages:\n  - pre-commit\n") == 0
+    assert run("default_install_hook_types: [pre-push]\ndefault_stages: [pre-push]\n") == 0
+
+
 def test_cooldown_is_judged_per_python_entry() -> None:
     script = "python-supply-chain/scripts/check_supply_chain.py"
     uv = "  - package-ecosystem: uv\n    directory: /\n"
@@ -230,12 +302,49 @@ def test_coverage_flag_overrides_the_config() -> None:
         assert check(script, files, "--root", "{tmp}")[0] == want, value
 
 
+def test_coverage_is_judged_where_it_is_configured() -> None:
+    script = "python-testing/scripts/check_test_config.py"
+    pytest = '[tool.pytest.ini_options]\ntestpaths = ["tests"]\n'
+    zero = "[run]\nbranch = true\n[report]\nfail_under = 0\n"
+    cfg = "[tool:pytest]\n[coverage:run]\nbranch = true\n[coverage:report]\nfail_under = {}\n"
+    gate = "[tool.coverage.run]\nbranch = true\n[tool.coverage.report]\nfail_under = 85\n"
+    override = "[pytest]\naddopts = --cov --cov-fail-under=0\n"
+    for files, want in (
+        ({"pyproject.toml": pytest, ".coveragerc.toml": zero}, 1),
+        ({"setup.cfg": cfg.format(0)}, 1),
+        ({"setup.cfg": cfg.format(80)}, 0),
+        ({"pyproject.toml": gate, "pytest.ini": override}, 1),
+        ({"pyproject.toml": pytest + gate}, 0),
+    ):
+        code, out = check(script, files, "--root", "{tmp}")
+        assert code == want, (files, out)
+    assert "coverage is not" in check(script, {"pyproject.toml": pytest}, "--root", "{tmp}")[1]
+
+
 def test_py_typed_location() -> None:
     mod = load("python-typing/scripts/check_py_typed.py")
     assert mod.contains_marker(["x-1.0/src/pkg/py.typed"], "pkg", nested=True)
     assert not mod.contains_marker(["x-1.0/tests/fixtures/pkg/py.typed"], "pkg", nested=True)
     assert mod.contains_marker(["x-1.0.data/purelib/pkg/py.typed"], "pkg")
     assert not mod.contains_marker(["other/pkg/py.typed"], "pkg")
+    script = "python-typing/scripts/check_py_typed.py"
+    space = {"src/acme/tool/__init__.py": "", "src/acme/tool/py.typed": ""}
+    assert check(script, space, "--package", "acme.tool", "--source-only")[0] == 0, "a namespace"
+
+
+def test_wheel_check_ignores_markers_of_other_packages() -> None:
+    mod = load("python-packaging/scripts/check_wheel.py")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        for name in (
+            "src/x/py.typed",
+            "packages/y/src/y/py.typed",
+            "packages/y/pyproject.toml",
+            ".claude/worktrees/w/src/x/py.typed",
+        ):
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).touch()
+        assert mod.find_source_py_typed(root) == ["x/py.typed"]
 
 
 def test_recipes_pass_their_own_checker() -> None:
@@ -255,6 +364,9 @@ def test_recipes_pass_their_own_checker() -> None:
                 "{tmp}",
             )
             assert code == 0, (doc.name, out)
+            # zizmor (artipacked) fails a checkout that keeps the token for no reason.
+            checkouts = len(re.findall(r"uses: actions/checkout@", block))
+            assert block.count("persist-credentials:") == checkouts, (doc.name, block[:80])
     assert seen >= 5, seen
 
 
