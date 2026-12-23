@@ -1,6 +1,6 @@
 ---
 name: python-ci
-description: Authors GitHub Actions quality-gate workflows for a Python repo — lint/type/test jobs, version matrices, uv caching, an all-checks-passed aggregator, required checks, rulesets, merge queues, SHA pinning, zizmor hardening. Use for 'set up continuous integration quality gates', 'make checks required', 'move branch protection to rulesets', 'harden the workflows'. Not for release pipelines or commit hooks.
+description: Authors GitHub Actions quality-gate workflows for a Python repo and answers questions about them — lint/type/test jobs, version matrices, uv caching, an all-checks-passed aggregator, required checks, rulesets, merge queues, SHA pinning, zizmor hardening. Use for 'set up continuous integration quality gates', 'make checks required', 'move branch protection to rulesets', 'harden the workflows', however short the question (which Python versions, what to cache, why a PR waits on a check). Not for release pipelines or commit hooks.
 license: MIT
 ---
 

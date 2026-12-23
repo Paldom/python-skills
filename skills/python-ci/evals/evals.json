@@ -122,6 +122,8 @@
         "checkouts do not leave the job token behind for later steps",
         "one aggregator job stands for the whole matrix as the required check"
       ]
-    }
+    },
+    {"type": "should_trigger", "prompt": "should CI still test python 3.10?"},
+    {"type": "should_trigger", "prompt": "rulesets or branch protection for a python repo?"}
   ]
 }

@@ -51,7 +51,7 @@ To bring a whole repository up to standard in one run, paste the [setup prompt](
 | Specific agents | `npx skills add Paldom/python-skills -a codex -a cursor` |
 | Claude Code plugin | `/plugin marketplace add Paldom/python-skills`, then `/plugin install python-skills@python-skills` |
 | GitHub CLI 2.90 or newer | `gh skill install Paldom/python-skills` |
-| One skill, pinned to a release | `gh skill install Paldom/python-skills python-lint --pin v0.6.0` |
+| One skill, pinned to a release | `gh skill install Paldom/python-skills python-lint --pin v0.7.0` |
 
 ## AI code gets in only when it is good
 

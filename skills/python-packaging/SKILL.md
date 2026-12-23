@@ -1,6 +1,6 @@
 ---
 name: python-packaging
-description: Configures packaging for a Python library — pyproject.toml metadata, build backend, src layout, CLI entry points, uv lockfiles, where dev dependencies go (dependency-groups vs optional-dependencies), wheels and sdists. Use to make a project pip-installable, set up pyproject.toml, build a wheel, move off requirements.txt, or switch to uv. Not for publishing to PyPI or release automation.
+description: Configures packaging for a Python library and answers questions about it — pyproject.toml metadata, build backend, src layout, CLI entry points, uv lockfiles, where dev dependencies go (dependency-groups vs optional-dependencies), wheels and sdists. Use to make a project pip-installable, set up pyproject.toml, build a wheel, move off requirements.txt or Poetry, or switch to uv, however short the question (which backend, which layout, why a build misses a file). Not for publishing to PyPI or release automation.
 license: MIT
 ---
 

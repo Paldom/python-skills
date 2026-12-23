@@ -97,6 +97,8 @@
         "aligns the versions and proposes a sync mechanism (Dependabot pre-commit ecosystem, pre-commit.ci autoupdate, or a scheduled reviewed autoupdate)",
         "recommends CI run the identical config via pre-commit run --all-files rather than invoking the tools separately"
       ]
-    }
+    },
+    {"type": "should_trigger", "prompt": "is prek ready to replace pre-commit?"},
+    {"type": "should_trigger", "prompt": "should mypy run on commit or on push?"}
   ]
 }

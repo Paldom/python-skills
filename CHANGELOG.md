@@ -7,6 +7,8 @@ versioning: [SemVer](https://semver.org) on the plugin manifest
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-23
+
 Every recipe in the packaging, typing, testing, release, CI, pre-commit and supply-chain
 skills was run on small test projects with the current tools, and every version claim was
 checked again. This fixes what did not work.
@@ -26,6 +28,11 @@ checked again. This fixes what did not work.
   `python-supply-chain`, and regression tests for every checker fix below.
 
 ### Changed
+- `python-ci`, `python-packaging`, `python-precommit`: load for short questions, not only for
+  tasks ("should CI still test python 3.10?", "hatchling or setuptools for a new library?").
+  Each was compared with the old description on the same prompts: failures that could be
+  reproduced are fixed, with no false triggers. On prompts kept hidden while writing, misses went
+  from 6 to 3, 5 to 4 and 7 to 6 of 8, so naming the skill is still the sure way.
 - Python 3.15 is out and 3.10 is end-of-life: version matrices and examples are 3.11 to 3.15.
 - `python-release` stops before the tag is pushed and asks, because PyPI never accepts a
   version number twice.
@@ -327,7 +334,6 @@ against PyPI and the tools' own documentation, and the configurations were run.
 ### Fixed
 - Findings the new lint gate surfaced in this repo's own scripts, fixed at the
   source; where a rule was wrong for a line it is suppressed there with its reason.
-
 
 ## [0.2.1] - 2026-07-10
 

@@ -114,6 +114,8 @@
         "the versions that were locked before are carried over instead of silently upgraded",
         "the requirements files are removed once uv.lock exists, and a build is run to prove the metadata"
       ]
-    }
+    },
+    {"type": "should_trigger", "prompt": "hatchling or setuptools for a new library?"},
+    {"type": "should_trigger", "prompt": "what is the difference between dependency groups and extras?"}
   ]
 }
