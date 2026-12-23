@@ -34,6 +34,8 @@ checked again. This fixes what did not work.
   is safe without it.
 - `python-supply-chain` uses `actions/attest`; `actions/attest-sbom` is deprecated.
 - README: who it is for, what each skill gives you, what is measured and what is not.
+- Development tools: ruff 0.17.6, pre-commit 4.7.0, check-jsonschema 0.40.0, skills CLI 1.11.0
+  in CI. Code samples in Markdown are left as written.
 
 ### Fixed
 - `python-testing`: the version loop followed by `coverage combine` ended in "No data to

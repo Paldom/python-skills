@@ -13,7 +13,7 @@
 # self-enforcing: a stale `ruff` on someone's PATH refuses to run rather than
 # producing a different answer than CI. Keep in step with requirements-dev.txt
 # and .pre-commit-config.yaml.
-required-version = "0.15.10"
+required-version = "0.17.6"
 
 target-version = "py310"   # the floor CONTRIBUTING.md promises
 line-length = 100
@@ -49,4 +49,7 @@ ignore = [
 ]
 
 [format]
+# Python fences in SKILL.md and references/ are kept as written: they are prompt
+# content, and re-wrapping them costs every reader context for no benefit.
+exclude = ["*.md"]
 docstring-code-format = true
