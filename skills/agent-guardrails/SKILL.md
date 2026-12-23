@@ -1,6 +1,6 @@
 ---
 name: agent-guardrails
-description: Installs hooks that let AI-written code into a Python repo only when it is good - complexity, lint, types and pytest runs checked on every edit, before the agent finishes and at every commit. Use when asked to enforce code quality or rules on Claude, to add or fix a Claude Code hook (PreToolUse, Edit, Stop), to stop Claude bypassing checks or using pip, or to write an AGENTS.md. Not for the pre-commit config.
+description: Installs hooks that let AI-written code into a Python repo only when it is good - complexity, lint, types and pytest runs checked on every edit, before the agent finishes and at every commit - and answers questions about agent hooks. Use when asked to enforce code quality or rules on Claude, to add or fix a Claude Code hook (PreToolUse, Edit, Stop), to keep Claude from certain shell commands or files, to stop it bypassing checks or using pip, to vet a plugin, or to write an AGENTS.md, however short the question (what a hook can block, which exit code, why one never fires or loops; agent hook, git hook or CI). Not for the pre-commit config.
 license: MIT
 ---
 

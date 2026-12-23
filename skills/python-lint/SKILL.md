@@ -1,6 +1,6 @@
 ---
 name: python-lint
-description: Sets up and tunes Ruff linting and formatting for a Python package — pyproject [tool.ruff] rule selection, a strict profile with complexity limits, Black/Flake8/isort migration — and fixes lint or format failures. Use when the user says 'set up linting', 'add ruff', 'make the linter strict', 'fix lint errors', 'configure the formatter'. Not for type errors, pre-commit wiring, or CI workflows.
+description: Sets up and tunes Ruff linting and formatting for a Python package and answers questions about it — pyproject [tool.ruff] rule selection, a strict profile with complexity limits, Black/Flake8/isort migration — and fixes lint or format failures. Use when the user says 'set up linting', 'add ruff', 'make the linter strict', 'fix lint errors', 'configure the formatter', however short the question (which rules, per-file ignores, what Ruff replaces, adopting it in old code). Not for type errors, pre-commit wiring, or CI workflows.
 license: MIT
 ---
 

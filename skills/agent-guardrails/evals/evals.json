@@ -143,6 +143,8 @@
         "makes new suppressions, raised limits and deleted tests visible and subject to the user's approval",
         "proves the gate by planting bad code and reports the result, and says CI must require the same checks"
       ]
-    }
+    },
+    {"type": "should_trigger", "prompt": "can a claude code hook stop a git push?"},
+    {"type": "should_trigger", "prompt": "what exit code blocks a tool call in a claude hook?"}
   ]
 }

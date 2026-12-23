@@ -7,6 +7,18 @@ versioning: [SemVer](https://semver.org) on the plugin manifest
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-23
+
+### Changed
+- `agent-guardrails`, `python-lint`, `python-project-lint` and `python-supply-chain` load for
+  short questions too ("can a claude code hook stop a git push?", "can ruff replace pylint?",
+  "does dependabot update uv.lock?"). Each new description was compared with the old one on the
+  same prompts: it fixes both failures that were reproduced for it, and loads for nothing it
+  should not. On prompts kept hidden while writing, misses over the four skills went from 12 to
+  10 of 32, so naming the skill is still the sure way.
+- `python-testing` and `python-typing` keep their descriptions: the new ones did not pass that
+  comparison. The questions they were tried on are now part of their test cases.
+
 ## [0.7.0] - 2026-12-23
 
 Every recipe in the packaging, typing, testing, release, CI, pre-commit and supply-chain

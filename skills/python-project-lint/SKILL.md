@@ -1,6 +1,6 @@
 ---
 name: python-project-lint
-description: Adds import-graph checks Ruff cannot do — deptry for unused, missing and misplaced dependencies; import-linter contracts for architecture layer boundaries; dead-code detection. Use when the user says 'find unused dependencies', 'set up deptry', 'enforce architecture boundaries', 'add import-linter', 'find dead code'. Not for Ruff rules, vulnerability audits, or type errors.
+description: Adds import-graph checks Ruff cannot do to a Python package and answers questions about them — deptry for unused, missing and misplaced dependencies; import-linter contracts for architecture layer boundaries; dead-code detection. Use when the user says 'find unused dependencies', 'set up deptry', 'enforce architecture boundaries', 'add import-linter', 'find dead code', however short the question (is this still used, which layer may import which). Not for Ruff rules, vulnerability audits, or type errors.
 license: MIT
 ---
 

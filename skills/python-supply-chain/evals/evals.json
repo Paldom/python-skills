@@ -108,6 +108,8 @@
         "names the job permissions the steps need",
         "says that consumers have to verify and shows the command"
       ]
-    }
+    },
+    {"type": "should_trigger", "prompt": "does dependabot update uv.lock?"},
+    {"type": "should_trigger", "prompt": "can pip-audit read a uv lockfile?"}
   ]
 }

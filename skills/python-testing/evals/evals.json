@@ -115,6 +115,8 @@
         "installs mutmut as a dev dependency with a locked version instead of an unpinned one-off run",
         "runs it once and reports surviving mutants as missing assertions or equivalent mutants, not as a score to gate on"
       ]
-    }
+    },
+    {"type": "should_trigger", "prompt": "do I still need tox when I have uv?"},
+    {"type": "should_trigger", "prompt": "is 100% coverage worth it for a library?"}
   ]
 }

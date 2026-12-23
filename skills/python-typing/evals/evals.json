@@ -89,6 +89,8 @@
         "avoids quoting benchmark multipliers or conformance percentages as fact",
         "recommends committing to one primary CI checker and warns that running two means maintaining parallel suppression comments"
       ]
-    }
+    },
+    {"type": "should_trigger", "prompt": "is ty ready for production?"},
+    {"type": "should_trigger", "prompt": "do I need a py.typed file?"}
   ]
 }

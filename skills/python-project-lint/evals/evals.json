@@ -94,6 +94,8 @@
         "reports pyyaml as unused",
         "keeps uvicorn, which is started from the command line and never imported, with a narrow ignore and its reason"
       ]
-    }
+    },
+    {"type": "should_trigger", "prompt": "does ruff find unused dependencies?"},
+    {"type": "should_trigger", "prompt": "vulture or deptry?"}
   ]
 }

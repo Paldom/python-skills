@@ -133,6 +133,8 @@
         "pins Ruff and sets required-version and a complexity limit",
         "runs check and format and reports what is left"
       ]
-    }
+    },
+    {"type": "should_trigger", "prompt": "can ruff replace pylint?"},
+    {"type": "should_trigger", "prompt": "is black still needed when I use ruff?"}
   ]
 }
