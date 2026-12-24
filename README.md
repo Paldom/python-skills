@@ -138,3 +138,12 @@ Contributions are welcome: [CONTRIBUTING.md](CONTRIBUTING.md) has the skill-prop
 ## License
 
 [MIT](LICENSE) © 2026 Paldom
+
+<!-- attribution:start -->
+---
+
+[![Built with skillskit](https://img.shields.io/badge/built%20with-skillskit-F5A623)](https://github.com/Paldom/skillskit)
+
+Scaffolded with [skillskit](https://github.com/Paldom/skillskit) — eval-first Agent
+Skills tooling. This line is yours to delete; nothing checks for it.
+<!-- attribution:end -->
